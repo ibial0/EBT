@@ -17,7 +17,8 @@
     "test:address": "node --experimental-strip-types scripts/address-check.mjs",
     "test:recovery": "node --experimental-strip-types scripts/recovery-check.mjs",
     "test:picker": "node --experimental-strip-types scripts/picker-chain-check.mjs",
-    "test:link": "esbuild scripts/link-coverage-check.ts --bundle --platform=node --format=esm --outfile=scripts/link-coverage-check.mjs --log-level=error --external:@x402/* && node scripts/link-coverage-check.mjs"
+    "test:link": "esbuild scripts/link-coverage-check.ts --bundle --platform=node --format=esm --outfile=scripts/link-coverage-check.mjs --log-level=error --external:@x402/* && node scripts/link-coverage-check.mjs",
+    "audit:link": "esbuild scripts/link-audit.ts --bundle --platform=node --format=esm --outfile=scripts/.link-audit.mjs --log-level=error --external:@x402/* && node scripts/.link-audit.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter-tight": "^5.3.0",
