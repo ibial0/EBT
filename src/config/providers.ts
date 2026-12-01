@@ -1,6 +1,6 @@
 /** Provider matrix, one row per provider we actually ship (not just researched). */
 export interface ProviderInfo {
-  id: 'cctp' | 'across' | 'uniswap' | 'dexv2' | 'opstack' | 'orbit'
+  id: 'cctp' | 'across' | 'uniswap' | 'dexv2' | 'opstack' | 'orbit' | 'ccip'
   name: string
   tagline: string
   website: string
@@ -118,6 +118,24 @@ export const PROVIDERS: ProviderInfo[] = [
     notes: [
       'Calls Inbox.createRetryableTicket on the parent chain for verified ETH-native Orbit chains.',
       'Covers Arbitrum Sepolia, Robinhood Chain Testnet, Plume, Xai, Humanity, T-Rex, HPP, JASMY, Edge, and more.',
+    ],
+  },
+  {
+    id: 'ccip',
+    name: 'Chainlink CCIP',
+    tagline: 'Burn-and-mint messaging that moves CCIP-BnM between testnets',
+    website: 'https://chain.link/ccip',
+    docs: 'https://docs.chain.link/ccip/directory/testnet',
+    github: 'https://github.com/smartcontractkit/chainlink',
+    license: 'Chainlink terms of service',
+    apiKey: 'none',
+    status: 'live',
+    capabilities: ['Bridge CCIP-BnM', 'Burn & mint', 'Live native fee quote'],
+    chains: '10 testnets, 50 directional lanes',
+    notes: [
+      'Router and chain selector per chain come from the CCIP directory; every lane was confirmed by calling pool.isSupportedChain(dest) on the source CCIP-BnM pool.',
+      'The fee is quoted with router.getFee() and paid in the source chain native token inside the same transaction, no LINK needed.',
+      'CCIP executes the message automatically: there is no claim signature on the destination, unlike CCTP or Wormhole.',
     ],
   },
 ]

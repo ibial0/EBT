@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-01T16:07:00.552Z",
+  "ranAt": "2026-12-01T16:29:51.971Z",
   "results": [
     {
       "id": "guard: mainnet rejected",
@@ -34,12 +34,12 @@
     {
       "id": "swap: quote WETH→USDC on Sepolia",
       "ok": true,
-      "detail": "out=48229138 fee=500 impact=5bps"
+      "detail": "out=48035959 fee=3000 impact=30bps"
     },
     {
       "id": "swap: native ETH→USDC executes",
       "ok": true,
-      "detail": "returned 0x0000000000000000000000000000000000000000000000000000000002dfeb12"
+      "detail": "returned 0x0000000000000000000000000000000000000000000000000000000002dcf877"
     },
     {
       "id": "opstack: GIWA deposit accepted",
@@ -49,7 +49,7 @@
     {
       "id": "swap: quote USDC→WETH on Sepolia",
       "ok": true,
-      "detail": "out=20724917958975 fee=100"
+      "detail": "out=20908095646790 fee=100"
     },
     {
       "id": "swap: USDC.approve(router, exact)",
@@ -64,7 +64,7 @@
     {
       "id": "swap: quote USDC→WETH on Base Sepolia",
       "ok": true,
-      "detail": "out=30013791578907 fee=3000"
+      "detail": "out=30000982257680 fee=3000"
     },
     {
       "id": "swap: quote USDC→WETH on OP Sepolia",
@@ -79,7 +79,7 @@
     {
       "id": "swap: executable pair coverage",
       "ok": true,
-      "detail": "68 live pairs / 158 probed"
+      "detail": "70 live pairs / 200 probed"
     },
     {
       "id": "arc: MessageTransmitter localDomain",
@@ -169,7 +169,7 @@
     {
       "id": "swap: Hedera router calldata valid",
       "ok": true,
-      "detail": "[Request ID: b76605df-a1ee-4425-b626-8777e42b9a2f] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
+      "detail": "[Request ID: da5cdba2-5bee-4541-beba-163ffa36223b] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
     },
     {
       "id": "swap: Solana Dev live quote (SOL→USDC)",
@@ -179,7 +179,7 @@
     {
       "id": "swap: Stellar live quote (XLM→USDC)",
       "ok": true,
-      "detail": "out=25.14304 via Stellar SDEX direct orderbook"
+      "detail": "out=25.141506 via Stellar SDEX direct orderbook"
     },
     {
       "id": "cctp: HyperEVM (d19) depositForBurn",
@@ -258,7 +258,7 @@
     }
   ],
   "pairs": {
-    "tried": 158,
-    "live": 68
+    "tried": 200,
+    "live": 70
   }
 }

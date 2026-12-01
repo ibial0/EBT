@@ -14,6 +14,7 @@ import {
   rememberWithdrawal,
 } from '../lib/orbitWithdraw'
 import { buildStargateEthSend, quoteStargateEth, stargateEthPool } from '../lib/stargate'
+import { executeCcipBridge, quoteCcipFee } from '../lib/ccip'
 import { lastSelection } from '../lib/lastSelection'
 import { claimOrbitActivity } from '../lib/claim'
 import { listActivity } from '../lib/activity'
@@ -198,6 +199,7 @@ function legLabel(_index: number, leg: RouteLeg): string {
     return `Swap ${a.symbol} → ${b.symbol} on ${getChain(leg.chainId)?.short}`
   }
   if (leg.kind === 'cctp') return `Bridge USDC ${getChain(leg.from)?.short} → ${getChain(leg.to)?.short}`
+  if (leg.kind === 'ccip') return `Bridge ${symbolOn(leg.from, leg.token).symbol} ${getChain(leg.from)?.short} → ${getChain(leg.to)?.short}`
   if (leg.kind === 'across') {
     const sym = leg.isNative ? nativeSymbolOf(leg.from) : symbolOn(leg.from, leg.inToken).symbol
     return `Across ${sym} ${getChain(leg.from)?.short} → ${getChain(leg.to)?.short}`
@@ -214,6 +216,8 @@ function routeShortName(legs: RouteLeg[], idx: number): string {
       return 'Across v3'
     case 'wormhole':
       return 'Wormhole'
+    case 'ccip':
+      return 'Chainlink CCIP'
     case 'stargate':
       return 'Stargate v2'
     case 'cctp':
@@ -239,6 +243,8 @@ function routeHint(legs: RouteLeg[]): string {
       return 'Fast relayer, ~15–30 s'
     case 'wormhole':
       return 'Guardian VAA, ~5–20 min'
+    case 'ccip':
+      return 'Burn & mint, automatic delivery'
     case 'stargate':
       return 'LayerZero delivery, ~1–2 min'
     case 'cctp':
@@ -913,6 +919,18 @@ export default function Bridge() {
           const fee = maxFeeFor(current, bps)
           current = current > fee ? current - fee : 0n
           lines.push({ leg: legLabel(i, leg), detail: `Circle CCTP v2, max protocol fee ${fmt(fee, 6, 6)} USDC.` })
+        } else if (leg.kind === 'ccip') {
+          const ccipClient = getPublicClient(wagmiConfig, { chainId: leg.from as never })
+          if (!ccipClient) return { amountOut: 0n, lines, failed: 'No RPC client for the CCIP source chain.' }
+          try {
+            const fee = await quoteCcipFee(ccipClient, leg.from, leg.to, leg.token, current, effectiveRecipient as Address)
+            lines.push({
+              leg: legLabel(i, leg),
+              detail: `Chainlink CCIP fee ${fmt(fee, 18, 6)} ${nativeSymbolOf(leg.from)}, paid in the same transaction. CCIP mints on ${getChain(leg.to)?.short ?? 'the destination'} automatically.`,
+            })
+          } catch (e) {
+            return { amountOut: 0n, lines, failed: e instanceof Error ? e.message : 'CCIP quote unavailable right now.' }
+          }
         } else if (leg.kind === 'across') {
           const inTok = symbolOn(leg.from, leg.inToken)
           const sym = leg.isNative ? nativeSymbolOf(leg.from) : inTok.symbol
@@ -1050,15 +1068,15 @@ export default function Bridge() {
           status: 'pending' as const,
           chainId: leg.kind === 'swap' ? leg.chainId : leg.from,
         }
-        if (leg.kind === 'portal' || leg.kind === 'arbitrum' || leg.kind === 'across' || leg.kind === 'stargate' || leg.kind === 'wormhole') {
+        if (leg.kind === 'portal' || leg.kind === 'arbitrum' || leg.kind === 'across' || leg.kind === 'stargate' || leg.kind === 'wormhole' || leg.kind === 'ccip') {
           return [
             base,
             {
               key: `arrive${i}`,
-              label: leg.kind === 'across' ? `Relayer fill on ${getChain(leg.to)?.short ?? 'dest'}` : leg.kind === 'stargate' ? `LayerZero delivery to ${getChain(leg.to)?.short ?? 'dest'}` : leg.kind === 'wormhole' ? `Wormhole claim on ${getChain(leg.to)?.short ?? 'dest'}` : `Arrives on ${getChain(leg.to)?.short ?? 'L2'}`,
+              label: leg.kind === 'across' ? `Relayer fill on ${getChain(leg.to)?.short ?? 'dest'}` : leg.kind === 'stargate' ? `LayerZero delivery to ${getChain(leg.to)?.short ?? 'dest'}` : leg.kind === 'wormhole' ? `Wormhole claim on ${getChain(leg.to)?.short ?? 'dest'}` : leg.kind === 'ccip' ? `CCIP execution on ${getChain(leg.to)?.short ?? 'dest'}` : `Arrives on ${getChain(leg.to)?.short ?? 'L2'}`,
               status: 'pending' as const,
               chainId: leg.to,
-              note: leg.kind === 'across' ? 'Waiting for Across relayer to fill the intent.' : leg.kind === 'stargate' ? 'Waiting for LayerZero to deliver to the destination pool.' : leg.kind === 'wormhole' ? 'Waiting for the guardians to sign the VAA, then the claim is signed.' : 'Waiting for the sequencer to include the deposit.',
+              note: leg.kind === 'across' ? 'Waiting for Across relayer to fill the intent.' : leg.kind === 'stargate' ? 'Waiting for LayerZero to deliver to the destination pool.' : leg.kind === 'wormhole' ? 'Waiting for the guardians to sign the VAA, then the claim is signed.' : leg.kind === 'ccip' ? 'The CCIP network executes the message and mints on the destination; no claim signature.' : 'Waiting for the sequencer to include the deposit.',
             },
           ]
         }
@@ -1066,7 +1084,9 @@ export default function Bridge() {
       })
       const item = addActivity({
         kind: route.legs.length > 1 ? 'bridge' : route.legs[0].kind === 'portal' ? 'deposit' : 'bridge',
-        provider: route.legs.some((l) => l.kind === 'cctp')
+        provider: route.legs.some((l) => l.kind === 'ccip')
+          ? 'ccip'
+          : route.legs.some((l) => l.kind === 'cctp')
           ? 'cctp'
           : route.legs.some((l) => l.kind === 'across')
             ? 'across'
@@ -1091,7 +1111,7 @@ export default function Bridge() {
           txCount: route.txCount,
           recipient: effectiveRecipient,
           etaMs: route.legs.reduce(
-            (a, l) => a + (l.kind === 'portal' ? 180000 : l.kind === 'arbitrum' ? 600000 : l.kind === 'cctp' ? 120000 : l.kind === 'across' ? 20000 : 30000),
+            (a, l) => a + (l.kind === 'portal' ? 180000 : l.kind === 'arbitrum' ? 600000 : l.kind === 'cctp' ? 120000 : l.kind === 'ccip' ? 300000 : l.kind === 'across' ? 20000 : 30000),
             0,
           ),
         },
@@ -1198,6 +1218,19 @@ export default function Bridge() {
               updateStep(item.id, `leg${i}`, { status: state === 'active' ? 'active' : state === 'done' ? 'done' : 'failed', hash }),
           })
           current = current > maxFee ? current - maxFee : 0n
+        } else if (leg.kind === 'ccip') {
+          await executeCcipBridge({
+            fromChainId: leg.from,
+            toChainId: leg.to,
+            token: leg.token,
+            amount: current,
+            recipient: effectiveRecipient as Address,
+            wallet: sender,
+            client,
+            onStep: (_step, state, hash) =>
+              updateStep(item.id, `leg${i}`, { status: state === 'active' ? 'active' : state === 'done' ? 'done' : 'failed', hash }),
+          })
+          updateStep(item.id, `arrive${i}`, { status: 'active', note: 'Sent. The CCIP network is executing the message and mints on the destination automatically.' })
         } else if (leg.kind === 'across') {
           const inTok = symbolOn(leg.from, leg.inToken)
           const sym = leg.isNative ? nativeSymbolOf(leg.from) : inTok.symbol

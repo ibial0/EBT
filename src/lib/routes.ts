@@ -24,6 +24,7 @@ import { orbitBridgeFor } from '../config/orbit'
 import { ACROSS_ETH_CHAINS, ACROSS_WETH, acrossRouteAvailable } from './across'
 import { stargateEthPool } from './stargate'
 import { wormholeBridgeFor } from './wormholeBridge'
+import { ccipFor, ccipLane } from '../config/ccip'
 
 export type RouteLeg =
   | { kind: 'cctp'; from: number; to: number; token: Address }
@@ -40,6 +41,8 @@ export type RouteLeg =
   | { kind: 'lifi'; from: number; to: number; tool: string; inToken: Address; outToken: Address }
   /** Relay Protocol intent-based fast bridge */
   | { kind: 'relay'; from: number; to: number; inToken: Address; outToken: Address }
+  /** Chainlink CCIP burn & mint (CCIP-BnM), fee paid in the source chain's native token */
+  | { kind: 'ccip'; from: number; to: number; token: Address }
 
 export type RouteType = 'direct' | 'composite'
 
@@ -217,6 +220,26 @@ export function directRoutes(fromId: number, toId: number, token: TokenCfg): Rou
   const from = mustChain(fromId)
   const to = mustChain(toId)
   const out: RouteCandidate[] = []
+
+  // Chainlink CCIP burn & mint for CCIP-BnM, only on lanes whose token pool supports the pair.
+  const ccipFrom = ccipFor(fromId)
+  const ccipTo = ccipFor(toId)
+  if (ccipFrom && ccipTo && token.address.toLowerCase() === ccipFrom.bnm.toLowerCase() && ccipLane(fromId, toId)) {
+    const destToken = findToken(toId, ccipTo.bnm)
+    if (destToken) {
+      out.push({
+        id: `ccip-${fromId}-${toId}`,
+        type: 'direct',
+        legs: [{ kind: 'ccip', from: fromId, to: toId, token: token.address }],
+        inToken: token,
+        outToken: destToken,
+        txCount: 2,
+        label: `${token.symbol} → Chainlink CCIP → ${destToken.symbol}`,
+        detail: `Chainlink CCIP burn-and-mint ${from.short} → ${to.short}. You approve the token, then sign one CCIP send whose fee is quoted live and paid in ${from.viem.nativeCurrency.symbol}. The CCIP network mints on the destination automatically, no claim step.`,
+      })
+      return out
+    }
+  }
 
   const isNative = token.address.toLowerCase() === NATIVE_SENTINEL.toLowerCase()
   const amoyWeth = ACROSS_WETH[80002]?.toLowerCase()
@@ -522,6 +545,9 @@ function describeLegs(legs: RouteLeg[], fromId: number, toId: number): string {
       const symIn = findToken(leg.from, leg.inToken)?.symbol ?? nativeSymbolOf(leg.from)
       const symOut = findToken(leg.to, leg.outToken)?.symbol ?? nativeSymbolOf(leg.to)
       parts.push(`${getChain(leg.from)?.short} ${symIn} → Relay → ${getChain(leg.to)?.short} ${symOut}`)
+    } else if (leg.kind === 'ccip') {
+      const sym = findToken(leg.from, leg.token)?.symbol ?? 'CCIP-BnM'
+      parts.push(`${getChain(leg.from)?.short} ${sym} → Chainlink CCIP → ${getChain(leg.to)?.short} ${sym}`)
     } else {
       const a = findToken(leg.chainId, leg.tokenIn)
       const b = findToken(leg.chainId, leg.tokenOut)

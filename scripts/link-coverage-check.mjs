@@ -34813,6 +34813,17 @@ var TOKENS = [
   t(1112, "0x3580c7a817ccd41f7e02143bfa411d4eeae78093", "LINK", "ChainLink Token", 18, "token", "#2a5ada"),
   t(51, "0xe5e3a4fF1773d043a387b16Ceb3c91cC49bAFD54", "LINK", "ChainLink Token", 18, "token", "#2a5ada"),
   t(300, "0x23A1aFD896c8c8876AF46aDc38521f4432658d1e", "LINK", "ChainLink Token", 18, "token", "#2a5ada"),
+  // ── Chainlink CCIP-BnM (burn & mint test token, symbol/decimals verified on-chain 2026-12-01)
+  t(11155111, "0xFd57b4ddBf88a4e07fF4e34C487b99af2Fe82a05", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(84532, "0x88A2d74F47a237a62e7A51cdDa67270CE381555e", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(421614, "0xA8C0c11bf64AF62CDCA6f93D3769B88BdD7cb93D", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(11155420, "0x8aF4204e30565DF93352fE8E1De78925F6664dA7", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(43113, "0xD21341536c5cF5EB1bcb58f6723cE26e8D8E90e4", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(97, "0xbFA2ACd33ED6EEc0ed3Cc06bF1ac38d22b36B9e9", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(1328, "0x3Dddf2d054DDDB80B6Ad463237a074A147Ea2a37", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(1301, "0xfE71882442C3Ab1C0651f2675a5c77285D415405", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(46630, "0x2ad603bBe7DfffE7A50740F28d4fFf89a0Db7167", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
+  t(296, "0xF8238FD7Dd2bEbEDaa65c3974175d98e6110bEb1", "CCIP-BnM", "Chainlink CCIP BnM", 18, "token", "#375bd2"),
   // ── Abstract Testnet DEX tokens (Uniswap V3/V2, verified on-chain 2026-11-26)
   t(11124, "0x9EDCde0257F2386Ce177C3a7FCdd97787F0D841d", "WETH", "Wrapped Ether", 18, "weth", "#627eea"),
   t(11124, "0xe4C7fBB0a626ed208021ccabA6Be1566905E2dFc", "USDC", "USD Coin", 6, "usdc", "#2775ca"),
