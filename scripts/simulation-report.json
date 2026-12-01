@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-01T16:29:51.971Z",
+  "ranAt": "2026-12-01T16:44:25.779Z",
   "results": [
     {
       "id": "guard: mainnet rejected",
@@ -34,12 +34,12 @@
     {
       "id": "swap: quote WETH→USDC on Sepolia",
       "ok": true,
-      "detail": "out=48035959 fee=3000 impact=30bps"
+      "detail": "out=47876128 fee=3000 impact=30bps"
     },
     {
       "id": "swap: native ETH→USDC executes",
       "ok": true,
-      "detail": "returned 0x0000000000000000000000000000000000000000000000000000000002dcf877"
+      "detail": "returned 0x0000000000000000000000000000000000000000000000000000000002da8820"
     },
     {
       "id": "opstack: GIWA deposit accepted",
@@ -49,7 +49,7 @@
     {
       "id": "swap: quote USDC→WETH on Sepolia",
       "ok": true,
-      "detail": "out=20908095646790 fee=100"
+      "detail": "out=20876897711254 fee=500"
     },
     {
       "id": "swap: USDC.approve(router, exact)",
@@ -169,7 +169,7 @@
     {
       "id": "swap: Hedera router calldata valid",
       "ok": true,
-      "detail": "[Request ID: da5cdba2-5bee-4541-beba-163ffa36223b] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
+      "detail": "[Request ID: a284605c-56b7-4ae2-83d3-823c6901bf63] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
     },
     {
       "id": "swap: Solana Dev live quote (SOL→USDC)",
@@ -179,7 +179,7 @@
     {
       "id": "swap: Stellar live quote (XLM→USDC)",
       "ok": true,
-      "detail": "out=25.141506 via Stellar SDEX direct orderbook"
+      "detail": "out=25.14104 via Stellar SDEX direct orderbook"
     },
     {
       "id": "cctp: HyperEVM (d19) depositForBurn",

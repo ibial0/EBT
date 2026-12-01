@@ -79,8 +79,9 @@ moves.
    need a claim on the destination chain, and the UI tells you which one you are on.
 5. The transfer shows up in **Activity**, with the source hash and a claim button when needed.
 
-Routes included: Across v3, Circle CCTP v2, Stargate, Wormhole, OP Stack portal deposits and
-Orbit withdrawals, plus LI.FI and Relay when their testnet endpoints answer. Route discovery is
+Routes included: Across v3, Circle CCTP v2, Chainlink CCIP (CCIP-BnM burn & mint on 50 verified
+directional lanes, native fee quoted live), Stargate, Wormhole, OP Stack portal deposits and Orbit
+withdrawals, plus LI.FI and Relay when their testnet endpoints answer. Route discovery is
 deduplicated, so the same path never appears twice under different names.
 
 ## Swap
