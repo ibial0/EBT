@@ -1994,6 +1994,15 @@ export default function Bridge() {
                 >
                   {route.detail}
                 </p>
+                {hasCcipLeg && (
+                  <p className="mb-2.5 text-[11px] leading-5 text-t3">
+                    Need CCIP-BnM? Claim it from the{' '}
+                    <a href="https://faucets.chain.link" target="_blank" rel="noreferrer" className="text-accent underline">
+                      Chainlink faucet
+                    </a>{' '}
+                    and pick the chain you are sending from.
+                  </p>
+                )}
                 <Row label="Source asset" value={source?.symbol ?? '-'} />
                 <Row label="Destination asset" value={dest?.symbol ?? '-'} />
                 <Row label="Wallet signatures" value={String(route.txCount)} />
