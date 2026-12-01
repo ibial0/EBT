@@ -322,7 +322,9 @@ function RoutePath({
           ? 'OP portal'
           : bridgeLeg?.kind === 'arbitrum'
             ? 'Arbitrum'
-            : 'route')
+            : bridgeLeg?.kind === 'ccip'
+              ? 'Chainlink CCIP'
+              : 'route')
   const label = !overrideLabel && hasSwap && bridgeLeg ? `${baseLabel} + Swap` : baseLabel
 
   return (
@@ -774,6 +776,7 @@ export default function Bridge() {
     ? route.legs.some((l) => l.kind === 'cctp')
     : Boolean((fromExtra?.endpoint?.cctpDomain ?? from?.cctpDomain) != null && (toExtra?.endpoint?.cctpDomain ?? to?.cctpDomain) != null)
   const hasAcrossLeg = Boolean(route?.legs.some((l) => l.kind === 'across'))
+  const hasCcipLeg = Boolean(route?.legs.some((l) => l.kind === 'ccip'))
 
   // Check if non-EVM CCTP v2 route applies
   const srcDomain = fromExtra ? fromExtra.endpoint?.cctpDomain : (from?.usdc ? from.cctpDomain : undefined)
@@ -928,6 +931,7 @@ export default function Bridge() {
               leg: legLabel(i, leg),
               detail: `Chainlink CCIP fee ${fmt(fee, 18, 6)} ${nativeSymbolOf(leg.from)}, paid in the same transaction. CCIP mints on ${getChain(leg.to)?.short ?? 'the destination'} automatically.`,
             })
+            return { amountOut: current, lines, ccipFee: fee }
           } catch (e) {
             return { amountOut: 0n, lines, failed: e instanceof Error ? e.message : 'CCIP quote unavailable right now.' }
           }
@@ -1803,7 +1807,7 @@ export default function Bridge() {
           </div>
           )}
 
-          {isCanonicalWithdraw || depositNeedsGasToken ? null : hasAcrossLeg && !hasCctpLeg ? (
+          {isCanonicalWithdraw || depositNeedsGasToken || hasCcipLeg ? null : hasAcrossLeg && !hasCctpLeg ? (
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="panel border-accent/40 bg-accent/8 p-3 text-left">
                 <div className="flex items-center justify-between">
@@ -1994,6 +1998,9 @@ export default function Bridge() {
                 <Row label="Destination asset" value={dest?.symbol ?? '-'} />
                 <Row label="Wallet signatures" value={String(route.txCount)} />
                 <Row label="You receive" value={estimate.data && dest ? `${fmt(estimate.data.amountOut, dest.decimals, 6)} ${dest.symbol}` : isCanonicalWithdraw && amountIn > 0n ? `${fmt(amountIn, 18, 6)} ${dest?.symbol ?? 'ETH'}` : '—'} />
+                {hasCcipLeg && estimate.data && 'ccipFee' in estimate.data && estimate.data.ccipFee != null && (
+                  <Row label="CCIP fee" value={`${fmt(estimate.data.ccipFee as bigint, 18, 6)} ${nativeSymbolOf(fromId)}`} />
+                )}
                 <Row
                   label="ETA"
                   value={
@@ -2011,6 +2018,8 @@ export default function Bridge() {
                             ? fast
                               ? '~15s–2 min attest + dest tx'
                               : '~13–19 min (hard finality)'
+                            : route.legs.some((l) => l.kind === 'ccip')
+                              ? '≈1–5 min (CCIP execution)'
                             : route.legs.some((l) => l.kind === 'lifi')
                               ? '≈30s–5 min (LI.FI)'
                               : route.legs.some((l) => l.kind === 'relay')
