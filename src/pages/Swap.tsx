@@ -234,12 +234,22 @@ export default function Swap() {
         addrs.add(pair.token0.toLowerCase())
         addrs.add(pair.token1.toLowerCase())
       }
-      const tokens = tokensForChain(c.id).filter(
-        (t) => addrs.has(t.address.toLowerCase()) || (c.id === swapChainId && nativePools.has(t.address.toLowerCase())),
-      )
-      if (c.nativeIsUsdc || (c.uniswap?.kind === 'v1' && !c.dexV2?.length)) return { chain: c, tokens }
+      // LINK is issued on every swap chain; where no pool holds liquidity yet the row stays
+      // visible with a "no route" note instead of silently disappearing from the list.
+      const notes: Record<string, string> = {}
+      const listed = tokensForChain(c.id)
+      const tokens = listed.filter((t) => {
+        const key = t.address.toLowerCase()
+        const hasMarket = addrs.has(key) || (c.id === swapChainId && nativePools.has(key))
+        if (!hasMarket && t.symbol === 'LINK') {
+          notes[key] = 'LINK is issued on this testnet, but no DEX pool holds liquidity for it yet.'
+          return true
+        }
+        return hasMarket
+      })
+      if (c.nativeIsUsdc || (c.uniswap?.kind === 'v1' && !c.dexV2?.length)) return { chain: c, tokens, notes }
       const native = nativeToken(c.id)
-      return { chain: c, tokens: [native, ...tokens.filter((t) => t.address !== native.address)] }
+      return { chain: c, tokens: [native, ...tokens.filter((t) => t.address !== native.address)], notes }
     }).filter((g) => g.tokens.length > 0)
 
     const nonEvm: PickerGroup[] = nonEvmEntries.map(({ swapNet, entry, synthId }) => ({

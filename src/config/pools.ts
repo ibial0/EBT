@@ -1799,7 +1799,11 @@ export const POOLS: PoolCfg[] = [
     "verifiedReserve0": "197578474394538410496",
     "verifiedReserve1": "197578474394538410496",
     "verifiedAt": "2026-11-26"
-  }
+  },
+  // LINK pools with non-zero liquidity, discovered 2026-12-01 via factory.getPool + balanceOf
+  {"chainId": 1301, "address": "0x21cae82492aB9a77EBb15C341f6604B89Bc73661", "fee": 100, "token0": "0x4200000000000000000000000000000000000006", "token1": "0xda40816f278Cd049c137F6612822D181065EBfB4", "verifiedReserve0": "3170865909562728", "verifiedReserve1": "1089981122457407224265", "verifiedAt": "2026-12-01"},
+  {"chainId": 97, "address": "0x05A80a983696B7f836B3E17717E7A532f2E3DCC6", "fee": 10000, "token0": "0x84b9B910527Ad5C03A9Ca831909E21e236EA7b06", "token1": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd", "verifiedReserve0": "8266285814069972114", "verifiedReserve1": "759064809619402", "verifiedAt": "2026-12-01"},
+  {"chainId": 97, "address": "0xe1E243762A2CEE370D22294109D6C0955B1c68Ba", "fee": 2500, "token0": "0x84b9B910527Ad5C03A9Ca831909E21e236EA7b06", "token1": "0xae13d989daC2f0dEbFf460aC112a837C89BAa7cd", "verifiedReserve0": "20024811863526424", "verifiedReserve1": "3776833188284", "verifiedAt": "2026-12-01"}
 ]
 const poolsByChain = new Map<number, PoolCfg[]>()
 

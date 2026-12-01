@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-11-27T16:13:57.310Z",
+  "ranAt": "2026-12-01T16:07:00.552Z",
   "results": [
     {
       "id": "guard: mainnet rejected",
@@ -34,12 +34,12 @@
     {
       "id": "swap: quote WETH→USDC on Sepolia",
       "ok": true,
-      "detail": "out=42723965 fee=500 impact=5bps"
+      "detail": "out=48229138 fee=500 impact=5bps"
     },
     {
       "id": "swap: native ETH→USDC executes",
       "ok": true,
-      "detail": "returned 0x00000000000000000000000000000000000000000000000000000000028bea7d"
+      "detail": "returned 0x0000000000000000000000000000000000000000000000000000000002dfeb12"
     },
     {
       "id": "opstack: GIWA deposit accepted",
@@ -49,7 +49,7 @@
     {
       "id": "swap: quote USDC→WETH on Sepolia",
       "ok": true,
-      "detail": "out=23395751784676 fee=100"
+      "detail": "out=20724917958975 fee=100"
     },
     {
       "id": "swap: USDC.approve(router, exact)",
@@ -64,12 +64,12 @@
     {
       "id": "swap: quote USDC→WETH on Base Sepolia",
       "ok": true,
-      "detail": "out=407446349925459 fee=100"
+      "detail": "out=30013791578907 fee=3000"
     },
     {
       "id": "swap: quote USDC→WETH on OP Sepolia",
       "ok": true,
-      "detail": "out=768821310674726 fee=500"
+      "detail": "out=636549820395337 fee=500"
     },
     {
       "id": "swap: USDC→WETH executes on OP Sepolia",
@@ -79,7 +79,7 @@
     {
       "id": "swap: executable pair coverage",
       "ok": true,
-      "detail": "69 live pairs / 158 probed"
+      "detail": "68 live pairs / 158 probed"
     },
     {
       "id": "arc: MessageTransmitter localDomain",
@@ -119,7 +119,7 @@
     {
       "id": "cctp: message decoder (real message)",
       "ok": true,
-      "detail": "amount=248000000 → domain 26"
+      "detail": "amount=31000000 → domain 26"
     },
     {
       "id": "cctp: Arc mint simulation",
@@ -129,7 +129,7 @@
     {
       "id": "swap: quote USDC→EURC on Arc",
       "ok": true,
-      "detail": "out=826068 fee=500 impact=5bps"
+      "detail": "out=826915 fee=500 impact=5bps"
     },
     {
       "id": "swap: Arc router accepts calldata",
@@ -154,7 +154,7 @@
     {
       "id": "swap: quote WBNB→BUSD on BNB Testnet",
       "ok": true,
-      "detail": "out=129108797750920815824 via PancakeSwap V2"
+      "detail": "out=115970437403837278326 via PancakeSwap V2"
     },
     {
       "id": "swap: BNB tBNB→BUSD executes",
@@ -169,17 +169,17 @@
     {
       "id": "swap: Hedera router calldata valid",
       "ok": true,
-      "detail": "[Request ID: d4c4d400-b6ae-4566-8b4c-8a683e5ec8d0] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
+      "detail": "[Request ID: b76605df-a1ee-4425-b626-8777e42b9a2f] execution reverted: CONTRACT_REVERT_EXECUTED, INSUFFICIENT_"
     },
     {
       "id": "swap: Solana Dev live quote (SOL→USDC)",
       "ok": true,
-      "detail": "out=0.706887 via Raydium Devnet (2-hop)"
+      "detail": "out=0.325461 via Raydium Devnet (2-hop)"
     },
     {
       "id": "swap: Stellar live quote (XLM→USDC)",
       "ok": true,
-      "detail": "out=6.423313 via Stellar SDEX direct orderbook"
+      "detail": "out=25.14304 via Stellar SDEX direct orderbook"
     },
     {
       "id": "cctp: HyperEVM (d19) depositForBurn",
@@ -259,6 +259,6 @@
   ],
   "pairs": {
     "tried": 158,
-    "live": 69
+    "live": 68
   }
 }
