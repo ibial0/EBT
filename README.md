@@ -88,6 +88,7 @@ deduplicated, so the same path never appears twice under different names.
 <p align="center"><img src="docs/screenshots/05-swap-card.png" alt="Swap quote" width="580"></p>
 
 - Quotes Uniswap v3 first, then any V2 DEX you added in Settings.
+- LINK is listed on every swap chain, and tradeable wherever a verified pool holds liquidity; on chains without one the row stays visible with a "no route" badge instead of hiding.
 - Shows rate, price impact, minimum received, route and pool fee before you sign.
 - Approvals are only requested when the input is an ERC-20, and only for the exact amount.
 - The swap is blocked while the quote is refreshing, so a fast click cannot sign a stale size.
