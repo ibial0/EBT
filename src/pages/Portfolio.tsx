@@ -1355,7 +1355,10 @@ function ValueChart({
     .map((list) => {
       const first = list[0]
       const at = Math.min(Math.max(first.t, from), now)
-      const v = valueAt(Math.min(at, lastT))
+      // A claim is observed at the value it produced, while the drawn line may only catch up on the
+      // next reading. Use the higher of the two so a receive never renders below the money it added.
+      const observed = list.reduce((n, e) => (e.acct ? Math.max(n, e.v) : n), 0)
+      const v = Math.min(Math.max(valueAt(Math.min(at, lastT)), observed), rawMax)
       return {
         t: at,
         x: padX + Math.min(Math.max((at - from) / span, 0), 1) * (W - padX * 2),
