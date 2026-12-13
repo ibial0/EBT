@@ -27,6 +27,7 @@ import { allTokensForChain, saveCustomToken, type TokenCfg } from '../config/tok
 import { readTokenMeta } from '../lib/tokenImport'
 import { loadPrices, priceOf, usd } from '../lib/prices'
 import { historyFor, loadHistory, recordSnapshot, sliceRange } from '../lib/history'
+import { bubbleValueAt, lineValueAt } from '../lib/chartMath'
 import {
   diffInflows,
   loadBaseline,
@@ -1322,19 +1323,7 @@ function ValueChart({
    * marker landed clamped at the frame edge). Arrivals inside the same five minutes collapse
    * into one marker with a count, so a multi-token claim reads as one event instead of a pile.
    */
-  const valueAt = (t: number): number => {
-    if (series.length === 0) return current
-    if (t <= series[0].t) return series[0].v
-    for (let i = 1; i < series.length; i++) {
-      if (t <= series[i].t) {
-        const a = series[i - 1]
-        const b = series[i]
-        const k = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t)
-        return a.v + (b.v - a.v) * k
-      }
-    }
-    return series[series.length - 1].v
-  }
+  const valueAt = (t: number): number => (series.length === 0 ? current : lineValueAt(series, t))
   const firstT = series[0].t
   const lastT = series[series.length - 1].t
   const bubbleGroups = new Map<number, InflowEvent[]>()
@@ -1355,10 +1344,11 @@ function ValueChart({
     .map((list) => {
       const first = list[0]
       const at = Math.min(Math.max(first.t, from), now)
-      // A claim is observed at the value it produced, while the drawn line may only catch up on the
-      // next reading. Use the higher of the two so a receive never renders below the money it added.
+      // The value a receive produced is the value of the first reading recorded after it; the line
+      // segment before that point still shows the old balance, which is why a bubble used to land
+      // under the spike it caused. Fall back to the recorded total only when no later point exists.
       const observed = list.reduce((n, e) => (e.acct ? Math.max(n, e.v) : n), 0)
-      const v = Math.min(Math.max(valueAt(Math.min(at, lastT)), observed), rawMax)
+      const v = Math.min(bubbleValueAt(series, at, observed), rawMax)
       return {
         t: at,
         x: padX + Math.min(Math.max((at - from) / span, 0), 1) * (W - padX * 2),
