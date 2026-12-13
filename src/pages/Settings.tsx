@@ -6,7 +6,7 @@ import { PROVIDERS } from '../config/providers'
 import { RPC } from '../lib/wallet'
 import { Badge, Button, Card, ChainLogo, CopyButton, NetworkLogo, notify, StatusDot } from '../components/ui'
 import { PageHeader } from '../components/Layout'
-import { clearActivity, listActivity } from '../lib/activity'
+import { listActivity } from '../lib/activity'
 import { useNetworkHealth, useNonEvmHealth } from '../lib/health'
 import { allowlistSummary } from '../lib/guard'
 import { capabilitiesOf } from '../lib/capabilities'
@@ -392,18 +392,6 @@ export default function Settings() {
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" onClick={exportData} disabled={records.length === 0}>
               <Download size={13} /> Export JSON
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                if (confirm('Delete all local activity records?')) {
-                  clearActivity()
-                  notify('Local activity cleared.', 'info')
-                }
-              }}
-            >
-              <Trash2 size={13} /> Clear
             </Button>
           </div>
           <div className="mt-4 border-t border-line pt-3 text-[11px] leading-relaxed text-t3">
