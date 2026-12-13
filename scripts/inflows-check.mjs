@@ -136,6 +136,11 @@ merged = mergeInflows(merged, diffInflows([h("eip155:1", "TSLA", 2n)], [h("eip15
 check("second claim inside the hour increments count", merged.length === 1 && merged[0].count === 2, JSON.stringify(merged));
 merged = mergeInflows(merged, diffInflows([h("eip155:1", "TSLA", 3n)], [h("eip155:1", "TSLA", 4n)], now + 70 * 6e4, 1, "acct"));
 check("a later hour gets its own bubble", merged.length === 2, JSON.stringify(merged.map((m) => m.count)));
+var bulk = mergeInflows([], diffInflows([h("eip155:1", "TSLA", 0n)], [h("eip155:1", "TSLA", 1n)], now, 1, "acct"));
+for (let i = 2; i <= 100; i++) {
+  bulk = mergeInflows(bulk, diffInflows([h("eip155:1", "TSLA", BigInt(i - 1))], [h("eip155:1", "TSLA", BigInt(i))], now + i * 6e4, 1, "acct"));
+}
+check("100 claims in an hour = one bubble, count 100", bulk.length === 1 && bulk[0].count === 100, JSON.stringify(bulk.map((b) => b.count)));
 var store = /* @__PURE__ */ new Map();
 globalThis.localStorage = {
   getItem: (k) => store.get(k) ?? null,

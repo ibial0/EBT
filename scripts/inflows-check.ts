@@ -41,6 +41,13 @@ check('second claim inside the hour increments count', merged.length === 1 && me
 merged = mergeInflows(merged, diffInflows([h('eip155:1', 'TSLA', 3n)], [h('eip155:1', 'TSLA', 4n)], now + 70 * 60_000, 1, 'acct'))
 check('a later hour gets its own bubble', merged.length === 2, JSON.stringify(merged.map((m) => m.count)))
 
+// 6b. one hundred claims inside the same hour stay one bubble with count 100
+let bulk = mergeInflows([], diffInflows([h('eip155:1', 'TSLA', 0n)], [h('eip155:1', 'TSLA', 1n)], now, 1, 'acct'))
+for (let i = 2; i <= 100; i++) {
+  bulk = mergeInflows(bulk, diffInflows([h('eip155:1', 'TSLA', BigInt(i - 1))], [h('eip155:1', 'TSLA', BigInt(i))], now + i * 60_000, 1, 'acct'))
+}
+check('100 claims in an hour = one bubble, count 100', bulk.length === 1 && bulk[0].count === 100, JSON.stringify(bulk.map((b) => b.count)))
+
 // 7. baseline persistence (localStorage shim)
 const store = new Map<string, string>()
 ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
