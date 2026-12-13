@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
+import { AppLink } from '../components/AppLink'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -44,6 +45,7 @@ function Tags({ tags, empty }: { tags: { key: string; label: string }[]; empty: 
 }
 
 export default function Overview() {
+  const navigate = useNavigate()
   const coverage = useMemo(() => buildCoverage(), [])
   const counts = useMemo(() => coverageCounts(coverage), [coverage])
   const health = useNetworkHealth()
@@ -99,14 +101,10 @@ export default function Overview() {
         subtitle="Circle CCTP, Across Protocol v3, same-chain DEX swaps, OP Stack & Arbitrum Orbit deposits across approved testnets."
         right={
           <div className="flex gap-2">
-            <Link to="/portfolio">
-              <Button variant="secondary">Portfolio</Button>
-            </Link>
-            <Link to="/bridge">
-              <Button variant="primary">
-                Start bridge <ArrowRight size={15} />
-              </Button>
-            </Link>
+            <Button variant="secondary" onClick={() => navigate('/portfolio')}>Portfolio</Button>
+            <Button variant="primary" onClick={() => navigate('/bridge')}>
+              Start bridge <ArrowRight size={15} />
+            </Button>
           </div>
         }
       />
@@ -325,7 +323,7 @@ export default function Overview() {
           ) : (
             <div className="space-y-1.5">
               {activity.slice(0, 4).map((a) => (
-                <Link key={a.id} to={`/activity/${a.id}`} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-ink-850">
+                <AppLink key={a.id} to={`/activity/${a.id}`} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-ink-850">
                   <span className="mono text-t3">{a.kind}</span>
                   <span className="text-t1">
                     {a.amountIn} {a.tokenIn.symbol}
@@ -334,7 +332,7 @@ export default function Overview() {
                   <span className="ml-auto">
                     <Badge tone={a.status === 'complete' ? 'mint' : a.status === 'failed' ? 'red' : 'amber'}>{a.status}</Badge>
                   </span>
-                </Link>
+                </AppLink>
               ))}
             </div>
           )}

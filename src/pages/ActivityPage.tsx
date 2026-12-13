@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
+import { AppLink } from '../components/AppLink'
 import { ArrowLeft, ExternalLink, LifeBuoy, RefreshCw, Trash2 } from 'lucide-react'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import { getPublicClient, getWalletClient } from 'wagmi/actions'
@@ -75,11 +76,9 @@ export default function ActivityPage() {
         subtitle="Every transfer EBT has submitted from this browser. Stored in localStorage, survives refresh, never leaves the device."
         right={
           <div className="flex gap-2">
-            <Link to="/recover">
-              <Button variant="secondary" size="sm">
-                <LifeBuoy size={13} /> Recover a transfer
-              </Button>
-            </Link>
+            <Button variant="secondary" size="sm" onClick={() => navigate('/recover')}>
+              <LifeBuoy size={13} /> Recover a transfer
+            </Button>
             {all.length > 0 && (
               <Button
                 variant="secondary"
@@ -109,12 +108,8 @@ export default function ActivityPage() {
             hint="Bridge USDC, swap on a testnet pool or deposit ETH into a Superchain testnet and it appears here with a live timeline."
           />
           <div className="flex justify-center gap-2 pb-8">
-            <Link to="/bridge">
-              <Button variant="primary">Open bridge</Button>
-            </Link>
-            <Link to="/swap">
-              <Button variant="secondary">Open swap</Button>
-            </Link>
+            <Button variant="primary" onClick={() => navigate('/bridge')}>Open bridge</Button>
+            <Button variant="secondary" onClick={() => navigate('/swap')}>Open swap</Button>
           </div>
         </Card>
       ) : (
@@ -161,7 +156,7 @@ export default function ActivityPage() {
             const from = getChain(a.fromChainId)
             const to = getChain(a.toChainId)
             return (
-              <Link key={a.id} to={`/activity/${a.id}`} className="block">
+              <AppLink key={a.id} to={`/activity/${a.id}`} className="block w-full text-left">
                 <Card className="flex items-center gap-3 px-3 py-3">
                   {from && <ChainLogo chain={from} size={26} />}
                   <div className="min-w-0 flex-1">
@@ -187,7 +182,7 @@ export default function ActivityPage() {
                   </div>
                   <Badge tone={a.status === 'complete' ? 'mint' : a.status === 'failed' ? 'red' : 'amber'}>{a.status}</Badge>
                 </Card>
-              </Link>
+              </AppLink>
             )
           })}
         </div>
@@ -215,9 +210,9 @@ function Detail({ id }: { id: string }) {
   if (!item) {
     return (
       <div className="space-y-4">
-        <Link to="/activity" className="inline-flex items-center gap-1 text-xs text-t2 hover:text-accent">
+        <AppLink to="/activity" className="inline-flex items-center gap-1 text-xs text-t2 hover:text-accent">
           <ArrowLeft size={13} /> back to activity
-        </Link>
+        </AppLink>
         <Card>
           <Empty title="Record not found" hint="It may have been cleared from local storage." />
         </Card>
@@ -271,9 +266,9 @@ function Detail({ id }: { id: string }) {
 
   return (
     <div className="space-y-4">
-      <Link to="/activity" className="inline-flex items-center gap-1 text-xs text-t2 hover:text-accent">
+      <AppLink to="/activity" className="inline-flex items-center gap-1 text-xs text-t2 hover:text-accent">
         <ArrowLeft size={13} /> back to activity
-      </Link>
+      </AppLink>
 
       <PageHeader
         title={`${item.amountIn} ${item.tokenIn.symbol}${

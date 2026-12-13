@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { AppLink } from './AppLink'
 import { Bell, CheckCircle2, XCircle } from 'lucide-react'
 import { useActivity } from '../lib/activity'
 import { pendingFrom, useFinishFlash, clock, shortAmount, elapsed, labelFor } from '../lib/notifyCenter'
@@ -85,7 +85,7 @@ export function NotificationBell() {
               const fromC = getChain(p.fromChainId)
               const toC = getChain(p.toChainId)
               return (
-                <Link
+                <AppLink
                   key={p.id}
                   to={`/activity/${p.id}`}
                   onClick={() => setOpen(false)}
@@ -125,17 +125,17 @@ export function NotificationBell() {
                     </span>
                     <span className="mono justify-self-end">{p.remainingMs > 0 ? `~${clock(p.remainingMs)}` : 'soon'}</span>
                   </div>
-                </Link>
+                </AppLink>
               )
             })}
             <div className="hairline my-1" />
-            <Link
+            <AppLink
               to="/activity"
               onClick={() => setOpen(false)}
               className="block rounded-lg px-2 py-2 text-[12px] text-t2 transition-colors hover:bg-ink-700 hover:text-t1"
             >
               Open activity
-            </Link>
+            </AppLink>
           </div>
         </>
       )}
@@ -152,9 +152,9 @@ export function PendingSummary() {
       <span className="dot" style={{ background: '#e6c17a' }} />
       {pending.length} in flight
       {pending.slice(0, 2).map((p) => (
-        <Link key={p.id} to={`/activity/${p.id}`} className="chip hover:text-t1">
+        <AppLink key={p.id} to={`/activity/${p.id}`} className="chip hover:text-t1">
           {shortAmount(p.amount)} {p.symbol} · {getChain(p.toChainId)?.short ?? ''}
-        </Link>
+        </AppLink>
       ))}
     </div>
   )

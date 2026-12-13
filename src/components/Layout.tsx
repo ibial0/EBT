@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   Activity,
@@ -39,6 +40,36 @@ const NAV = [
   { to: '/activity', label: 'Activity', short: 'Activity', icon: Activity },
   { to: '/settings', label: 'Settings', short: 'Settings', icon: SettingsIcon },
 ]
+
+function NavButton({
+  to,
+  end,
+  className,
+  activeClassName,
+  children,
+  ...rest
+}: {
+  to: string
+  end?: boolean
+  className?: string | ((active: boolean) => string)
+  activeClassName?: string
+  children: ReactNode
+} & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className' | 'children'>) {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const active = end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`)
+  return (
+    <button
+      {...rest}
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      className={typeof className === 'function' ? className(active) : clsx(className, active && activeClassName)}
+      onClick={() => navigate(to)}
+    >
+      {children}
+    </button>
+  )
+}
 
 export function Layout() {
   usePortfolioPrefetch()
@@ -84,19 +115,18 @@ export function Layout() {
           {!collapsed && <div className="col-head mb-2 px-2.5">Console</div>}
           <nav className="flex flex-col gap-1.5">
             {NAV.map((n) => (
-              <NavLink
+              <NavButton
                 key={n.to}
                 to={n.to}
                 end={n.to === '/'}
                 title={collapsed ? n.label : undefined}
                 aria-label={n.label}
-                className={({ isActive }) =>
-                  clsx('nav-item nav-item-lg', isActive && 'nav-item-active', collapsed && 'justify-center px-0')
-                }
+                activeClassName="nav-item-active"
+                className={clsx('nav-item nav-item-lg', collapsed && 'justify-center px-0')}
               >
                 <n.icon size={collapsed ? 21 : 19} strokeWidth={1.9} className="shrink-0" />
                 {!collapsed && n.label}
-              </NavLink>
+              </NavButton>
             ))}
           </nav>
         </div>
@@ -143,10 +173,10 @@ export function Layout() {
             </div>
             <nav className="mt-6 flex flex-col gap-0.5">
               {NAV.map((n) => (
-                <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => clsx('nav-item nav-item-lg', isActive && 'nav-item-active')}>
+                <NavButton key={n.to} to={n.to} end={n.to === '/'} activeClassName="nav-item-active" className="nav-item nav-item-lg">
                   <n.icon size={18} strokeWidth={1.9} />
                   {n.label}
-                </NavLink>
+                </NavButton>
               ))}
             </nav>
           </div>
@@ -167,17 +197,15 @@ export function Layout() {
 
       <nav className="fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-line bg-ink-900 pb-[env(safe-area-inset-bottom)] lg:hidden">
         {NAV.filter((n) => ['/', '/portfolio', '/bridge', '/swap', '/activity'].includes(n.to)).map((n) => (
-          <NavLink
+          <NavButton
             key={n.to}
             to={n.to}
             end={n.to === '/'}
-            className={({ isActive }) =>
-              clsx('flex flex-col items-center gap-1 py-2 text-[11px]', isActive ? 'text-t1' : 'text-t3')
-            }
+            className={(active) => clsx('flex flex-col items-center gap-1 py-2 text-[11px]', active ? 'text-t1' : 'text-t3')}
           >
             <n.icon size={18} strokeWidth={1.5} />
             <span className="max-w-full truncate px-0.5">{n.short}</span>
-          </NavLink>
+          </NavButton>
         ))}
       </nav>
       <GlobalWalletModal />

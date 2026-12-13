@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { AppLink } from '../components/AppLink'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDownUp, Check, ChevronDown, Info, Plus, Route as RouteIcon, UserRoundPlus, Wallet, X } from 'lucide-react'
 import { encodeFunctionData, formatUnits } from 'viem'
@@ -2248,9 +2248,9 @@ function TransferCard({ item }: { item: ActivityItem }) {
         <span className="col-head">Bridging</span>
         <span className="flex items-center gap-2">
           <span className="mono text-[11px] font-semibold text-t1">{pctDone}%</span>
-          <Link to={`/activity/${item.id}`} className="text-[11px] text-t3 transition-colors hover:text-accent">
+          <AppLink to={`/activity/${item.id}`} className="text-left text-[11px] text-t3 transition-colors hover:text-accent">
             Open
-          </Link>
+          </AppLink>
         </span>
       </div>
       <div className="px-4 py-3">

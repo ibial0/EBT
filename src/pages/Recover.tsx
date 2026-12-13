@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { AppLink } from '../components/AppLink'
 import { AlertTriangle, ArrowRight, CheckCircle2, LifeBuoy, Search } from 'lucide-react'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import { getPublicClient, getWalletClient } from 'wagmi/actions'
@@ -228,9 +228,9 @@ export default function Recover() {
                 <Badge tone={activity.status === 'complete' ? 'mint' : activity.status === 'failed' ? 'red' : 'amber'}>{activity.status}</Badge>
               </div>
               <Timeline steps={activity.steps} />
-              <Link to={`/activity/${activity.id}`} className="mt-2 block text-center text-[11px] text-t2 hover:text-accent">
+              <AppLink to={`/activity/${activity.id}`} className="mt-2 block w-full text-center text-[11px] text-t2 hover:text-accent">
                 open record →
-              </Link>
+              </AppLink>
             </Card>
           )}
 
