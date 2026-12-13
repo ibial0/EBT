@@ -195,7 +195,7 @@ export async function loadPortfolio(
   owner: Address,
   opts: { concurrency?: number; onChain?: (holding: ChainHolding) => void } = {},
 ): Promise<ChainHolding[]> {
-  const { concurrency = 24, onChain } = opts
+  const { concurrency = 32, onChain } = opts
   const ids = CHAINS.map((c) => c.id)
   const out: ChainHolding[] = []
   let cursor = 0
@@ -205,8 +205,8 @@ export async function loadPortfolio(
       const id = ids[cursor++]
       // One dead RPC must not hold the whole scan (and the progress bar) hostage: every chain gets
       // a hard ceiling and reports a failure row when it passes it.
-      const holding = await withTimeout(loadChain(id, owner), 12_000, 'chain').catch(
-        (e: Error) => ({ chainId: id, native: null, nativeError: e.message.slice(0, 90), tokens: [], ms: 12_000 }) as ChainHolding,
+      const holding = await withTimeout(loadChain(id, owner), 8_000, 'chain').catch(
+        (e: Error) => ({ chainId: id, native: null, nativeError: e.message.slice(0, 90), tokens: [], ms: 8_000 }) as ChainHolding,
       )
       out.push(holding)
       onChain?.(holding)
