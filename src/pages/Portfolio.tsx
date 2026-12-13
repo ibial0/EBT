@@ -1230,6 +1230,21 @@ function ValueChart({
   // point keeps a clear gap from the right border instead of sitting in the corner.
   const padX = 24
   const padY = 32
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const chartRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!openKey) return
+    const onDown = (e: PointerEvent) => {
+      if (chartRef.current && !chartRef.current.contains(e.target as Node)) setOpenKey(null)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenKey(null) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openKey])
 
   const span = range === '1D' ? 24 * 3600_000 : range === '1W' ? 7 * 24 * 3600_000 : 30 * 24 * 3600_000
   const now = Date.now()
@@ -1328,12 +1343,14 @@ function ValueChart({
   const bubbleGroups = new Map<number, { events: InflowEvent[]; t: number; v: number }>()
   if (showBubbles) {
     for (const e of events) {
-      if (e.t < from || e.t > now) continue
-      if (e.t < firstT - 1) continue
+      // `anchor` is the latest arrival for a merged hourly bubble; `t` stays the first one.
+      const latest = Math.min(Math.max(e.anchor ?? e.t, e.t), now)
+      if (latest < from || latest > now) continue
+      if (latest < firstT - 1) continue
       // Pin each arrival to the reading that records the money it brought. Using the raw arrival
       // timestamp put the marker on the rising segment below the spike; the reading puts it on the
       // exact vertex the line passes through, so x and y belong to the same measured point.
-      const anchor = bubbleAnchor(series, e.t)
+      const anchor = bubbleAnchor(series, latest)
       if (!anchor) continue
       const bucket = Math.round(anchor.t / (5 * 60_000))
       const g = bubbleGroups.get(bucket) ?? { events: [], t: anchor.t, v: anchor.v }
@@ -1354,6 +1371,7 @@ function ValueChart({
         dx: 0,
         count: g.events.reduce((n, e) => n + (e.count ?? 1), 0),
         label: [...new Set(g.events.map((e) => e.symbol))].join(', '),
+        events: [...g.events].sort((a, b) => a.t - b.t),
         first: g.events[0],
       }
     })
@@ -1368,7 +1386,7 @@ function ValueChart({
     })
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-line bg-ink-850/40">
+    <div ref={chartRef} className="relative h-full w-full overflow-hidden rounded-[12px] border border-line bg-ink-850/40">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-full w-full">
         <defs>
           <linearGradient id="ebt-area" x1="0" y1="0" x2="0" y2="1">
@@ -1438,23 +1456,84 @@ function ValueChart({
 
       {bubblePoints.length > 0 && (
         <div className="pointer-events-none absolute inset-0">
-          {bubblePoints.map((b, i) => (
-            <div
-              key={`${b.t}-${b.label}-${i}`}
-              className="absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${((b.x + (b.dx ?? 0)) / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
-              title={`${b.label} arrived · observed ${new Date(b.t).toLocaleString()}${b.count > 1 ? ` · ${b.count} arrivals this hour` : ''}`}
-            >
-              <span className="relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
-                <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />
-                {b.count > 1 && (
-                  <span className="absolute -right-1 -top-1 grid min-w-[14px] place-items-center rounded-full bg-accent px-1 text-[9px] font-semibold leading-[14px] on-accent">
-                    {b.count}
-                  </span>
+          {bubblePoints.map((b, i) => {
+            const key = `${b.t}-${b.label}-${i}`
+            const selected = openKey === key
+            const bx = ((b.x + (b.dx ?? 0)) / W) * 100
+            const by = (b.y / H) * 100
+            const rightSide = b.x < W * 0.62
+            return (
+              <div key={key} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${bx}%`, top: `${by}%` }}>
+                <button
+                  type="button"
+                  aria-expanded={selected}
+                  aria-label={`${b.label} arrival details`}
+                  onClick={() => setOpenKey(selected ? null : key)}
+                  className={`pointer-events-auto relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 transition-transform duration-150 ${
+                    selected ? 'scale-110 ring-accent' : 'ring-white/25 hover:scale-105 hover:ring-accent/60'
+                  }`}
+                >
+                  <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />
+                  {b.count > 1 && (
+                    <span className="absolute -right-1 -top-1 grid min-w-[14px] place-items-center rounded-full bg-accent px-1 text-[9px] font-semibold leading-[14px] on-accent">
+                      {b.count}
+                    </span>
+                  )}
+                </button>
+                {selected && (
+                  <div
+                    className="absolute z-20 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+                    style={{
+                      left: rightSide ? 'calc(100% + 12px)' : 'auto',
+                      right: rightSide ? 'auto' : 'calc(100% + 12px)',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                    }}
+                  >
+                    <span
+                      className={`absolute top-1/2 h-2 w-2 -translate-y-1/2 rotate-45 border-line-strong bg-ink-800 ${
+                        rightSide ? '-left-[5px] border-b border-l' : '-right-[5px] border-r border-t'
+                      }`}
+                      aria-hidden
+                    />
+                    <p className="mb-1.5 text-[9px] uppercase tracking-[0.6px] text-t3">Arrivals</p>
+                    <ul className="max-h-[150px] space-y-1.5 overflow-y-auto pr-0.5">
+                      {b.events
+                        .flatMap((e) => {
+                          const rows = e.items?.length ? e.items : [{ t: e.t, delta: e.delta, v: e.v }]
+                          return rows.map((it) => ({ e, it }))
+                        })
+                        .sort((a, b2) => a.it.t - b2.it.t)
+                        .map(({ e, it }, idx) => {
+                          const raw = BigInt(it.delta)
+                          const negative = raw < 0n
+                          const abs = negative ? -raw : raw
+                          const amount = formatUnits(abs, e.decimals)
+                          const [whole, frac] = amount.split('.')
+                          const pretty = frac
+                            ? `${BigInt(whole).toLocaleString()}.${frac.slice(0, 4).replace(/0+$/, '')}`.replace(/\.$/, '')
+                            : BigInt(whole).toLocaleString()
+                          const time = new Date(it.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          return (
+                            <li key={`${e.symbol}-${it.t}-${idx}`} className="flex items-center gap-1.5 text-[11px]">
+                              <TokenIcon symbol={e.symbol} size={13} chainId={e.chainId ?? undefined} address={e.address} />
+                              <span className={`mono font-medium ${negative ? 'text-neg' : 'text-pos'}`}>
+                                {negative ? '−' : '+'}
+                                {pretty} {e.symbol}
+                              </span>
+                              <span className="ml-auto shrink-0 mono text-[10px] text-t3">{time}</span>
+                              {!e.items?.length && (e.count ?? 1) > 1 && (
+                                <span className="shrink-0 text-[9px] text-t3">×{e.count}</span>
+                              )}
+                            </li>
+                          )
+                        })}
+                    </ul>
+                  </div>
                 )}
-              </span>
-            </div>
-          ))}
+              </div>
+            )
+          })}
         </div>
       )}
 

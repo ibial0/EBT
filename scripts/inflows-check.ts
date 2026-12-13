@@ -36,6 +36,8 @@ check('null baseline produces nothing', diffInflows(null, [h('eip155:1', 'ETH', 
 let merged = mergeInflows([], diffInflows([h('eip155:1', 'TSLA', 1n)], [h('eip155:1', 'TSLA', 2n)], now, 1, 'acct'))
 merged = mergeInflows(merged, diffInflows([h('eip155:1', 'TSLA', 2n)], [h('eip155:1', 'TSLA', 3n)], now + 10 * 60_000, 1, 'acct'))
 check('second claim inside the hour increments count', merged.length === 1 && merged[0].count === 2, JSON.stringify(merged))
+check('merged bubble rides the newest arrival', merged[0]?.t === now + 10 * 60_000 && merged[0]?.v === 1, JSON.stringify({ t: merged[0]?.t, v: merged[0]?.v }))
+check('every arrival is kept for the popover', (merged[0]?.items?.length ?? 0) === 2, JSON.stringify(merged[0]?.items))
 
 // 6. an hour later it earns a second bubble
 merged = mergeInflows(merged, diffInflows([h('eip155:1', 'TSLA', 3n)], [h('eip155:1', 'TSLA', 4n)], now + 70 * 60_000, 1, 'acct'))

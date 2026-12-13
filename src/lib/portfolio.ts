@@ -58,7 +58,7 @@ async function blockscoutTokens(chainId: number, owner: string): Promise<TokenCf
   try {
     const url = `${base}/api/v2/addresses/${owner}/tokens?type=ERC-20`
     const ctrl = new AbortController()
-    const tid = setTimeout(() => ctrl.abort(), 3500)
+    const tid = setTimeout(() => ctrl.abort(), 2500)
     const res = await fetch(url, { signal: ctrl.signal })
     clearTimeout(tid)
     if (!res.ok) return []
@@ -125,7 +125,7 @@ async function loadChain(chainId: number, owner: Address): Promise<ChainHolding>
 
   // Run native balance + Blockscout discovery in parallel
   const [nativeResult, discovered] = await Promise.all([
-    withTimeout(client.getBalance({ address: owner }), 8_000, 'balance').then(
+    withTimeout(client.getBalance({ address: owner }), 6_000, 'balance').then(
       (v) => ({ ok: true as const, value: v }),
       (e: Error) => ({ ok: false as const, error: e.message.slice(0, 90) }),
     ),
@@ -158,7 +158,7 @@ async function loadChain(chainId: number, owner: Address): Promise<ChainHolding>
       // keep the canonical USDC contract visible as metadata, but do not double count
     }
     try {
-      const res = await withTimeout(client.multicall({ contracts, allowFailure: true } as never), 9_000, 'multicall')
+      const res = await withTimeout(client.multicall({ contracts, allowFailure: true } as never), 5_000, 'multicall')
       tokens = list.map((token, i) => {
         const r = (res as Array<{ status: string; result?: bigint; error?: Error }>)[i]
         return r?.status === 'success'
@@ -170,7 +170,7 @@ async function loadChain(chainId: number, owner: Address): Promise<ChainHolding>
         list.map((token) =>
           withTimeout(
             client.readContract({ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }) as Promise<bigint>,
-            12_000,
+            6_000,
             'balanceOf',
           ),
         ),
@@ -195,7 +195,7 @@ export async function loadPortfolio(
   owner: Address,
   opts: { concurrency?: number; onChain?: (holding: ChainHolding) => void } = {},
 ): Promise<ChainHolding[]> {
-  const { concurrency = 12, onChain } = opts
+  const { concurrency = 24, onChain } = opts
   const ids = CHAINS.map((c) => c.id)
   const out: ChainHolding[] = []
   let cursor = 0
@@ -203,7 +203,11 @@ export async function loadPortfolio(
   async function worker() {
     while (cursor < ids.length) {
       const id = ids[cursor++]
-      const holding = await loadChain(id, owner)
+      // One dead RPC must not hold the whole scan (and the progress bar) hostage: every chain gets
+      // a hard ceiling and reports a failure row when it passes it.
+      const holding = await withTimeout(loadChain(id, owner), 12_000, 'chain').catch(
+        (e: Error) => ({ chainId: id, native: null, nativeError: e.message.slice(0, 90), tokens: [], ms: 12_000 }) as ChainHolding,
+      )
       out.push(holding)
       onChain?.(holding)
     }

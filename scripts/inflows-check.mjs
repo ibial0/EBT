@@ -32,7 +32,8 @@ function diffInflows(prev, next, at, valueNow, acct) {
       chainId: h2.chainId ?? null,
       delta: delta.toString(),
       decimals: h2.decimals,
-      count: 1
+      count: 1,
+      items: [{ t: at, delta: delta.toString(), v: valueNow }]
     });
   }
   return out;
@@ -52,10 +53,20 @@ function mergeInflows(existing, incoming) {
     const gate = last.anchor ?? last.t;
     if (e.t - gate < MERGE_MS) {
       const idx = merged2.indexOf(last);
-      merged2[idx] = { ...last, anchor: e.t, count: (last.count ?? 1) + (e.count ?? 1) };
+      const previousItems = last.items ?? [{ t: last.t, delta: last.delta, v: last.v }];
+      const nextItems = e.items ?? [{ t: e.t, delta: e.delta, v: e.v }];
+      merged2[idx] = {
+        ...last,
+        t: e.t,
+        anchor: e.t,
+        v: e.v,
+        delta: (BigInt(last.delta) + BigInt(e.delta)).toString(),
+        count: (last.count ?? 1) + (e.count ?? 1),
+        items: [...previousItems, ...nextItems]
+      };
       continue;
     }
-    merged2.push({ ...e, anchor: e.t, count: e.count ?? 1 });
+    merged2.push({ ...e, anchor: e.t, count: e.count ?? 1, items: e.items });
   }
   return merged2.sort((a, b) => a.t - b.t).slice(-MAX_EVENTS);
 }
@@ -134,6 +145,8 @@ check("null baseline produces nothing", diffInflows(null, [h("eip155:1", "ETH", 
 var merged = mergeInflows([], diffInflows([h("eip155:1", "TSLA", 1n)], [h("eip155:1", "TSLA", 2n)], now, 1, "acct"));
 merged = mergeInflows(merged, diffInflows([h("eip155:1", "TSLA", 2n)], [h("eip155:1", "TSLA", 3n)], now + 10 * 6e4, 1, "acct"));
 check("second claim inside the hour increments count", merged.length === 1 && merged[0].count === 2, JSON.stringify(merged));
+check("merged bubble rides the newest arrival", merged[0]?.t === now + 10 * 6e4 && merged[0]?.v === 1, JSON.stringify({ t: merged[0]?.t, v: merged[0]?.v }));
+check("every arrival is kept for the popover", (merged[0]?.items?.length ?? 0) === 2, JSON.stringify(merged[0]?.items));
 merged = mergeInflows(merged, diffInflows([h("eip155:1", "TSLA", 3n)], [h("eip155:1", "TSLA", 4n)], now + 70 * 6e4, 1, "acct"));
 check("a later hour gets its own bubble", merged.length === 2, JSON.stringify(merged.map((m) => m.count)));
 var bulk = mergeInflows([], diffInflows([h("eip155:1", "TSLA", 0n)], [h("eip155:1", "TSLA", 1n)], now, 1, "acct"));

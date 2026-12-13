@@ -33,6 +33,8 @@ export interface InflowEvent {
   decimals: number
   /** how many arrivals this bubble represents inside its hour */
   count?: number
+  /** each observed arrival inside the hour, oldest first, for the bubble popover */
+  items?: Array<{ t: number; delta: string; v: number }>
 }
 
 export interface FlatHolding {
@@ -110,6 +112,7 @@ export function diffInflows(
       delta: delta.toString(),
       decimals: h.decimals,
       count: 1,
+      items: [{ t: at, delta: delta.toString(), v: valueNow }],
     })
   }
   return out
@@ -137,12 +140,23 @@ export function mergeInflows(existing: InflowEvent[], incoming: InflowEvent[]): 
     if (last.t === e.t) continue
     const gate = last.anchor ?? last.t
     if (e.t - gate < MERGE_MS) {
-      // Same token inside the hour: one bubble, and the badge counts the arrivals.
+      // Same token inside the hour: one bubble. It rides the newest arrival (the line's head),
+      // the badge counts the arrivals, and every arrival stays available for the popover.
       const idx = merged.indexOf(last)
-      merged[idx] = { ...last, anchor: e.t, count: (last.count ?? 1) + (e.count ?? 1) }
+      const previousItems = last.items ?? [{ t: last.t, delta: last.delta, v: last.v }]
+      const nextItems = e.items ?? [{ t: e.t, delta: e.delta, v: e.v }]
+      merged[idx] = {
+        ...last,
+        t: e.t,
+        anchor: e.t,
+        v: e.v,
+        delta: (BigInt(last.delta) + BigInt(e.delta)).toString(),
+        count: (last.count ?? 1) + (e.count ?? 1),
+        items: [...previousItems, ...nextItems],
+      }
       continue
     }
-    merged.push({ ...e, anchor: e.t, count: e.count ?? 1 })
+    merged.push({ ...e, anchor: e.t, count: e.count ?? 1, items: e.items })
   }
   return merged.sort((a, b) => a.t - b.t).slice(-MAX_EVENTS)
 }
