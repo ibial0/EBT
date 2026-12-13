@@ -83,23 +83,16 @@ export function diffInflows(
   for (const h of prev) {
     if (h.amount != null) before.set(keyOf(h), h.amount)
   }
-  // A chain that was already part of the baseline can report a token we have not seen yet: that is
-  // a claim/transfer arriving (faucets do this). A chain absent from the baseline is discovery
-  // catching up, so its whole token list must not become bubbles.
-  const knownNetworks = new Set(prev.map((h) => h.networkKey))
-
   const out: InflowEvent[] = []
   for (const h of next) {
     if (h.amount == null || h.amount <= 0n) continue
     const previous = before.get(keyOf(h))
-    let delta: bigint
-    if (previous == null) {
-      if (!knownNetworks.has(h.networkKey)) continue
-      delta = h.amount
-    } else {
-      if (h.amount <= previous) continue
-      delta = h.amount - previous
-    }
+    // Only a balance that we have measured before can prove a rise. A token seen for the first
+    // time is discovery (an explorer or RPC coming back), not a receive: treating it as one is how
+    // 50 LINK that had been sitting in the wallet since November appeared as a fresh arrival.
+    if (previous == null) continue
+    if (h.amount <= previous) continue
+    const delta = h.amount - previous
     out.push({
       t: at,
       anchor: at,

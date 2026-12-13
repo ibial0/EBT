@@ -1235,7 +1235,10 @@ function ValueChart({
   useEffect(() => {
     if (!openKey) return
     const onDown = (e: PointerEvent) => {
-      if (chartRef.current && !chartRef.current.contains(e.target as Node)) setOpenKey(null)
+      const target = e.target as Element | null
+      // Any click outside the open bubble (including elsewhere on the chart) dismisses the card;
+      // clicking the bubble itself is handled by its own onClick toggle.
+      if (!target?.closest('[data-open-bubble="true"]')) setOpenKey(null)
     }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenKey(null) }
     document.addEventListener('pointerdown', onDown)
@@ -1463,7 +1466,12 @@ function ValueChart({
             const by = (b.y / H) * 100
             const rightSide = b.x < W * 0.62
             return (
-              <div key={key} className="absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${bx}%`, top: `${by}%` }}>
+              <div
+                key={key}
+                data-open-bubble={selected ? 'true' : undefined}
+                className="absolute -translate-x-1/2 -translate-y-1/2"
+                style={{ left: `${bx}%`, top: `${by}%` }}
+              >
                 <button
                   type="button"
                   aria-expanded={selected}

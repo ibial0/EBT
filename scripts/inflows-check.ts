@@ -21,9 +21,9 @@ const now = 1_800_000_000_000
 let ev = diffInflows([h('eip155:1', 'TSLA', 100n)], [h('eip155:1', 'TSLA', 150n)], now, 10_000, 'acct')
 check('rise produces one event', ev.length === 1 && ev[0].delta === '50' && ev[0].symbol === 'TSLA', JSON.stringify(ev))
 
-// 2. a token first seen on a chain already in the baseline is a claim, not discovery
+// 2. a token seen for the first time is discovery, never a receive (no false bubbles)
 ev = diffInflows([h('eip155:1', 'ETH', 1n)], [h('eip155:1', 'ETH', 1n), h('eip155:1', 'AMZN', 7n, '0x00000000000000000000000000000000000000aa')], now, 10_000, 'acct')
-check('new token on a known chain bubbles', ev.length === 1 && ev[0].symbol === 'AMZN' && ev[0].delta === '7', JSON.stringify(ev))
+check('first-seen token is discovery, not a receive', ev.length === 0, JSON.stringify(ev))
 
 // 3. a brand-new chain in the scan is discovery: no bubbles at all
 ev = diffInflows([h('eip155:1', 'ETH', 1n)], [h('eip155:1', 'ETH', 1n), h('eip155:137', 'USDC', 9n)], now, 10_000, 'acct')

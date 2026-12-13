@@ -8,19 +8,13 @@ function diffInflows(prev, next, at, valueNow, acct) {
   for (const h2 of prev) {
     if (h2.amount != null) before.set(keyOf(h2), h2.amount);
   }
-  const knownNetworks = new Set(prev.map((h2) => h2.networkKey));
   const out = [];
   for (const h2 of next) {
     if (h2.amount == null || h2.amount <= 0n) continue;
     const previous = before.get(keyOf(h2));
-    let delta;
-    if (previous == null) {
-      if (!knownNetworks.has(h2.networkKey)) continue;
-      delta = h2.amount;
-    } else {
-      if (h2.amount <= previous) continue;
-      delta = h2.amount - previous;
-    }
+    if (previous == null) continue;
+    if (h2.amount <= previous) continue;
+    const delta = h2.amount - previous;
     out.push({
       t: at,
       anchor: at,
@@ -138,7 +132,7 @@ var now = 18e11;
 var ev = diffInflows([h("eip155:1", "TSLA", 100n)], [h("eip155:1", "TSLA", 150n)], now, 1e4, "acct");
 check("rise produces one event", ev.length === 1 && ev[0].delta === "50" && ev[0].symbol === "TSLA", JSON.stringify(ev));
 ev = diffInflows([h("eip155:1", "ETH", 1n)], [h("eip155:1", "ETH", 1n), h("eip155:1", "AMZN", 7n, "0x00000000000000000000000000000000000000aa")], now, 1e4, "acct");
-check("new token on a known chain bubbles", ev.length === 1 && ev[0].symbol === "AMZN" && ev[0].delta === "7", JSON.stringify(ev));
+check("first-seen token is discovery, not a receive", ev.length === 0, JSON.stringify(ev));
 ev = diffInflows([h("eip155:1", "ETH", 1n)], [h("eip155:1", "ETH", 1n), h("eip155:137", "USDC", 9n)], now, 1e4, "acct");
 check("new chain is discovery", ev.length === 0, JSON.stringify(ev));
 check("null baseline produces nothing", diffInflows(null, [h("eip155:1", "ETH", 5n)], now, 1e4, "acct").length === 0);
