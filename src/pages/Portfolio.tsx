@@ -1350,6 +1350,7 @@ function ValueChart({
         t: g.t,
         x: padX + Math.min(Math.max((g.t - from) / span, 0), 1) * (W - padX * 2),
         y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
+        v,
         count: g.events.reduce((n, e) => n + (e.count ?? 1), 0),
         label: [...new Set(g.events.map((e) => e.symbol))].join(', '),
         first: g.events[0],
@@ -1441,6 +1442,10 @@ function ValueChart({
               className="absolute -translate-x-1/2 -translate-y-1/2"
               style={{ left: `${(b.x / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
               title={`${b.label} arrived · observed ${new Date(b.t).toLocaleString()}${b.count > 1 ? ` · ${b.count} arrivals this hour` : ''}`}
+              data-bubble-v={Math.round(b.v)}
+              data-bubble-t={b.t}
+              data-domain={`${Math.round(min)}-${Math.round(max)}`}
+              data-series={series.length}
             >
               <span className="relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
                 <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />
