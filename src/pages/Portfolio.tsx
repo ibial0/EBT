@@ -1482,7 +1482,7 @@ function ValueChart({
                 </button>
                 {selected && (
                   <div
-                    className="absolute z-20 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+                    className="pointer-events-auto absolute z-20 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
                     style={{
                       left: rightSide ? 'calc(100% + 12px)' : 'auto',
                       right: rightSide ? 'auto' : 'calc(100% + 12px)',
