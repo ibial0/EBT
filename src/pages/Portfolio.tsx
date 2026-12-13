@@ -1521,7 +1521,7 @@ function ValueChart({
                           const pretty = frac
                             ? `${BigInt(whole).toLocaleString()}.${frac.slice(0, 4).replace(/0+$/, '')}`.replace(/\.$/, '')
                             : BigInt(whole).toLocaleString()
-                          const time = new Date(it.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                          const time = new Date(it.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
                           return (
                             <li key={`${e.symbol}-${it.t}-${idx}`} className="flex items-center gap-1.5 text-[11px]">
                               <TokenIcon symbol={e.symbol} size={13} chainId={e.chainId ?? undefined} address={e.address} />
