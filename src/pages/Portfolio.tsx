@@ -1351,6 +1351,7 @@ function ValueChart({
         x: padX + Math.min(Math.max((g.t - from) / span, 0), 1) * (W - padX * 2),
         y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
         v,
+        dx: 0,
         count: g.events.reduce((n, e) => n + (e.count ?? 1), 0),
         label: [...new Set(g.events.map((e) => e.symbol))].join(', '),
         first: g.events[0],
@@ -1359,9 +1360,10 @@ function ValueChart({
     .sort((a, b) => a.x - b.x)
     .map((b, i, arr) => {
       const prev = arr[i - 1]
-      if (prev && Math.abs(b.x - prev.x) < 26 && Math.abs(b.y - prev.y) < 22) {
-        b.y = Math.min(Math.max(b.y + 22, padY), H - padY)
-      }
+      // Never move a marker off its value just because two arrivals sit close together: that is how
+      // a later, larger receive ended up rendered below an earlier, smaller one. Instead spread the
+      // overlapping markers sideways, leaving each y exactly on the line.
+      b.dx = prev && Math.abs(b.x - prev.x) < 26 && Math.abs(b.y - prev.y) < 22 ? 14 : 0
       return b
     })
 
@@ -1440,12 +1442,8 @@ function ValueChart({
             <div
               key={`${b.t}-${b.label}-${i}`}
               className="absolute -translate-x-1/2 -translate-y-1/2"
-              style={{ left: `${(b.x / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
+              style={{ left: `${((b.x + (b.dx ?? 0)) / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
               title={`${b.label} arrived · observed ${new Date(b.t).toLocaleString()}${b.count > 1 ? ` · ${b.count} arrivals this hour` : ''}`}
-              data-bubble-v={Math.round(b.v)}
-              data-bubble-t={b.t}
-              data-domain={`${Math.round(min)}-${Math.round(max)}`}
-              data-series={series.length}
             >
               <span className="relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
                 <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />
