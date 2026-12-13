@@ -1,5 +1,5 @@
 /** Chart placement checks. Run: npm run test:chart */
-import { bubbleValueAt, lineValueAt } from '../src/lib/chartMath'
+import { bubbleAnchor, lineValueAt } from '../src/lib/chartMath'
 
 let pass = 0, fail = 0
 const check = (name: string, ok: boolean, detail = '') => {
@@ -13,12 +13,11 @@ check('line clamps before the first point', lineValueAt(series, -5) === 1000)
 check('line clamps after the last point', lineValueAt(series, 999_999) === 1180)
 
 // A receive observed at t=120k, whose first later reading is 1200: bubble must sit at 1200, not 1100.
-check('bubble uses the first reading after the arrival', bubbleValueAt(series, 120_000) === 1200, String(bubbleValueAt(series, 120_000)))
-// Detection total may already be higher than the next reading (price lag): keep the higher number.
-check('bubble keeps the observed total if higher', bubbleValueAt(series, 120_000, 1210) === 1210)
-// No later reading: fall back to the last line value, or the observed total.
-check('bubble falls back to the last value', bubbleValueAt(series, 300_000, 0) === 1180)
-check('bubble uses observed when nothing was drawn', bubbleValueAt([], 1, 5000) === 5000)
+const a = bubbleAnchor(series, 120_000)
+check('bubble anchors to the first reading after the arrival', a?.t === 180_000 && a?.v === 1200, JSON.stringify(a))
+check('bubble before the first point anchors there', bubbleAnchor(series, -5)?.v === 1000)
+check('bubble after the last point anchors to the last', bubbleAnchor(series, 999_999)?.v === 1180)
+check('no series means no anchor', bubbleAnchor([], 1) === null)
 
 console.log(`\n=== ${pass}/${pass + fail} chart checks passed ===`)
 process.exit(fail ? 1 : 0)

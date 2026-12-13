@@ -33,3 +33,11 @@ export function bubbleValueAt(points: ChartPoint[], at: number, observed = 0): n
   const base = after ? after.v : points[points.length - 1].v
   return Math.max(base, observed)
 }
+
+
+/** The recorded reading a receive should be pinned to: the first point at/after it, else the last. */
+export function bubbleAnchor(points: ChartPoint[], at: number): ChartPoint | null {
+  if (points.length === 0) return null
+  const after = points.find((p) => p.t >= at - 1_000)
+  return after ?? points[points.length - 1]
+}

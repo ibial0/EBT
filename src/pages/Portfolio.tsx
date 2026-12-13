@@ -27,7 +27,7 @@ import { allTokensForChain, saveCustomToken, type TokenCfg } from '../config/tok
 import { readTokenMeta } from '../lib/tokenImport'
 import { loadPrices, priceOf, usd } from '../lib/prices'
 import { historyFor, loadHistory, recordSnapshot, sliceRange } from '../lib/history'
-import { bubbleValueAt, lineValueAt } from '../lib/chartMath'
+import { bubbleAnchor, lineValueAt } from '../lib/chartMath'
 import {
   diffInflows,
   loadBaseline,
@@ -1325,37 +1325,34 @@ function ValueChart({
    */
   const valueAt = (t: number): number => (series.length === 0 ? current : lineValueAt(series, t))
   const firstT = series[0].t
-  const lastT = series[series.length - 1].t
-  const bubbleGroups = new Map<number, InflowEvent[]>()
+  const bubbleGroups = new Map<number, { events: InflowEvent[]; t: number; v: number }>()
   if (showBubbles) {
     for (const e of events) {
       if (e.t < from || e.t > now) continue
       if (e.t < firstT - 1) continue
-      // Keep the arrival's real time on the x axis even when the last reading is older: the value
-      // axis uses the line's last known level, so the marker still sits at the right height.
-      const at = Math.min(Math.max(e.t, from), now)
-      const bucket = Math.round(at / (5 * 60_000))
-      const list = bubbleGroups.get(bucket) ?? []
-      list.push(e)
-      bubbleGroups.set(bucket, list)
+      // Pin each arrival to the reading that records the money it brought. Using the raw arrival
+      // timestamp put the marker on the rising segment below the spike; the reading puts it on the
+      // exact vertex the line passes through, so x and y belong to the same measured point.
+      const anchor = bubbleAnchor(series, e.t)
+      if (!anchor) continue
+      const bucket = Math.round(anchor.t / (5 * 60_000))
+      const g = bubbleGroups.get(bucket) ?? { events: [], t: anchor.t, v: anchor.v }
+      g.events.push(e)
+      g.v = Math.max(g.v, anchor.v)
+      bubbleGroups.set(bucket, g)
     }
   }
   const bubblePoints = [...bubbleGroups.values()]
-    .map((list) => {
-      const first = list[0]
-      const at = Math.min(Math.max(first.t, from), now)
-      // The value a receive produced is the value of the first reading recorded after it; the line
-      // segment before that point still shows the old balance, which is why a bubble used to land
-      // under the spike it caused. Fall back to the recorded total only when no later point exists.
-      const observed = list.reduce((n, e) => (e.acct ? Math.max(n, e.v) : n), 0)
-      const v = Math.min(bubbleValueAt(series, at, observed), rawMax)
+    .map((g) => {
+      const observed = g.events.reduce((n, e) => (e.acct ? Math.max(n, e.v) : n), 0)
+      const v = Math.min(Math.max(g.v, observed), rawMax)
       return {
-        t: at,
-        x: padX + Math.min(Math.max((at - from) / span, 0), 1) * (W - padX * 2),
+        t: g.t,
+        x: padX + Math.min(Math.max((g.t - from) / span, 0), 1) * (W - padX * 2),
         y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
-        count: list.reduce((n, e) => n + (e.count ?? 1), 0),
-        label: [...new Set(list.map((e) => e.symbol))].join(', '),
-        first,
+        count: g.events.reduce((n, e) => n + (e.count ?? 1), 0),
+        label: [...new Set(g.events.map((e) => e.symbol))].join(', '),
+        first: g.events[0],
       }
     })
     .sort((a, b) => a.x - b.x)
