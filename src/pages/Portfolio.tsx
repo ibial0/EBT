@@ -1302,11 +1302,11 @@ function ValueChart({
   const last = xy[xy.length - 1]
   const area = `${line} L${last.x.toFixed(1)},${H} L${xy[0].x.toFixed(1)},${H} Z`
 
-  // Change across the selected window. A window with fewer than two readings has no honest
-  // percentage to show, so it shows a dash instead of a number computed from an older point.
-  const windowPoints = series.filter((p) => p.t >= from)
+  // Change across the line exactly as drawn: it starts at the carried-forward reading that sits
+  // on the left edge (or at the first reading inside the window), so the percentage and the shape
+  // can never disagree. One point alone has no honest percentage, so it shows a dash.
   const lastVal = series[series.length - 1].v
-  const firstVal = windowPoints.length >= 2 ? windowPoints[0].v : null
+  const firstVal = series.length >= 2 ? series[0].v : null
   const delta = firstVal != null ? lastVal - firstVal : null
   const deltaPct = firstVal != null && firstVal > 0 ? (delta! / firstVal) * 100 : null
   const up = (delta ?? 0) >= 0
