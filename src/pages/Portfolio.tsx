@@ -26,7 +26,7 @@ import { WALLET_FAMILIES, openWalletModal, useNonEvmWallets, type NonEvmFamily }
 import { allTokensForChain, saveCustomToken, type TokenCfg } from '../config/tokens'
 import { readTokenMeta } from '../lib/tokenImport'
 import { loadPrices, priceOf, usd } from '../lib/prices'
-import { loadHistory, recordSnapshot, sliceRange } from '../lib/history'
+import { historyFor, loadHistory, recordSnapshot, sliceRange } from '../lib/history'
 import {
   diffInflows,
   loadInflows,
@@ -150,6 +150,10 @@ export default function Portfolio() {
   })
   const [inflows, setInflows] = useState<InflowEvent[]>(() => loadInflows())
   const prevRowsRef = useRef<FlatHolding[] | null>(null)
+  // A new wallet set has no "previous scan" on this browser; comparing across sets would invent arrivals.
+  useEffect(() => {
+    prevRowsRef.current = null
+  }, [acctKey])
   const [popupGroup, setPopupGroup] = useState<Group | null>(null)
   /** Opened from the Overview for a token that lives on several chains. */
   const [sheetGroup, setSheetGroup] = useState<Group | null>(null)
@@ -412,7 +416,7 @@ export default function Portfolio() {
       decimals: r.decimals,
       chainId: r.chainId,
     }))
-    const events = diffInflows(prevRowsRef.current, flat, Date.now(), totalUsd)
+    const events = diffInflows(prevRowsRef.current, flat, Date.now(), totalUsd, acctKey)
     // A balance that rose is an observed receive — record it in the local ledger once.
     for (const e of events) {
       addActivity({
@@ -509,10 +513,12 @@ export default function Portfolio() {
     return list.sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1) || b.amount - a.amount)
   }, [tokenRows, q])
 
-  const chartPoints = useMemo(() => sliceRange(history, range), [history, range])
-  /** The line belongs to the wallet set it was measured with; say so when that set changed. */
-  const historyOwner = history.length ? history[history.length - 1].acct : undefined
-  const historyPaused = Boolean(anyConnected && historyOwner && acctKey && historyOwner !== acctKey)
+  const chartPoints = useMemo(() => sliceRange(historyFor(history, acctKey), range), [history, range, acctKey])
+  /** Bubbles belong to the wallet set that observed them; never draw one wallet's arrivals on another's line. */
+  const chartInflows = useMemo(
+    () => inflows.filter((e) => !e.acct || e.acct === acctKey),
+    [inflows, acctKey],
+  )
   const top = groups.slice(0, 12)
   const displayAddr = address ?? (nonEvmFamilies[0] ? nonEvmAccounts[nonEvmFamilies[0]]?.address : '') ?? ''
 
@@ -690,13 +696,7 @@ export default function Portfolio() {
         </div>
 
         <div className="mt-4 flex min-h-[180px] flex-1 flex-col">
-          <ValueChart points={chartPoints} range={range} current={totalUsd} events={inflows} showBubbles={showBubbles} />
-          {historyPaused && (
-            <p className="mt-2 text-[11px] leading-4 text-t3">
-              The line is measured per wallet set. Reconnect the wallets it was recorded with to
-              continue it; a disconnected wallet is not a loss.
-            </p>
-          )}
+          <ValueChart points={chartPoints} range={range} current={totalUsd} events={chartInflows} showBubbles={showBubbles} />
         </div>
       </div>
 
@@ -1275,8 +1275,8 @@ function ValueChart({
 
   const span0 = rawMax - rawMin
   const margin = flat
-    ? Math.max(rawMax * 0.04, 0.5)
-    : Math.max(span0 * 0.28, rawMax * 0.05, 0.5)
+    ? Math.max(rawMax * 0.03, 0.5)
+    : Math.max(span0 * 0.1, rawMax * 0.015, 0.5)
   let lo = rawMin - margin
   let hi = rawMax + margin
   const step = niceStep((hi - lo) / 4)
@@ -1292,85 +1292,77 @@ function ValueChart({
     y: H - padY - ((p.v - min) / ySpan) * (H - padY * 2),
   }))
 
-  let line: string
-  if (xy.length <= 2) {
-    line = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)} L${xy[xy.length - 1].x.toFixed(1)},${xy[xy.length - 1].y.toFixed(1)}`
-  } else {
-    const n = xy.length
-    const dx: number[] = []
-    const dy: number[] = []
-    const m: number[] = []
-    for (let i = 0; i < n - 1; i++) {
-      dx.push(xy[i + 1].x - xy[i].x)
-      dy.push(xy[i + 1].y - xy[i].y)
-      m.push(dy[i] / (dx[i] || 1))
-    }
-    const tans = new Array(n).fill(0)
-    tans[0] = m[0]
-    tans[n - 1] = m[n - 2]
-    for (let i = 1; i < n - 1; i++) {
-      if (m[i - 1] * m[i] <= 0) tans[i] = 0
-      else tans[i] = (m[i - 1] + m[i]) / 2
-    }
-    for (let i = 0; i < n - 1; i++) {
-      if (Math.abs(m[i]) < 1e-10) {
-        tans[i] = 0
-        tans[i + 1] = 0
-      } else {
-        const a = tans[i] / m[i]
-        const b = tans[i + 1] / m[i]
-        const s = a * a + b * b
-        if (s > 9) {
-          const t = 3 / Math.sqrt(s)
-          tans[i] = t * a * m[i]
-          tans[i + 1] = t * b * m[i]
-        }
-      }
-    }
-    line = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)}`
-    for (let i = 0; i < n - 1; i++) {
-      const d = dx[i] / 3
-      const cp1x = xy[i].x + d
-      const cp1y = xy[i].y + tans[i] * d
-      const cp2x = xy[i + 1].x - d
-      const cp2y = xy[i + 1].y - tans[i + 1] * d
-      line += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${xy[i + 1].x.toFixed(1)},${xy[i + 1].y.toFixed(1)}`
-    }
+  // Straight segments between real readings. A smoothed spline draws values the wallet never
+  // held (and overshoots on sparse data), which reads as the line wandering on its own.
+  let line = `M${xy[0].x.toFixed(1)},${xy[0].y.toFixed(1)}`
+  for (let i = 1; i < xy.length; i++) {
+    line += ` L${xy[i].x.toFixed(1)},${xy[i].y.toFixed(1)}`
   }
 
   const last = xy[xy.length - 1]
   const area = `${line} L${last.x.toFixed(1)},${H} L${xy[0].x.toFixed(1)},${H} Z`
 
-  // Change across the window, so the number under the header agrees with the line.
+  // Change across the selected window. A window with fewer than two readings has no honest
+  // percentage to show, so it shows a dash instead of a number computed from an older point.
   const windowPoints = series.filter((p) => p.t >= from)
-  const firstVal = (windowPoints[0] ?? series[0]).v
   const lastVal = series[series.length - 1].v
-  const delta = lastVal - firstVal
-  const deltaPct = firstVal > 0 ? (delta / firstVal) * 100 : 0
-  const up = delta >= 0
+  const firstVal = windowPoints.length >= 2 ? windowPoints[0].v : null
+  const delta = firstVal != null ? lastVal - firstVal : null
+  const deltaPct = firstVal != null && firstVal > 0 ? (delta! / firstVal) * 100 : null
+  const up = (delta ?? 0) >= 0
 
   /**
-   * Token bubbles: one per observed inflow, pinned to the time it was seen and the
-   * portfolio value at that moment, so each one sits exactly on the line.
+   * Token bubbles. Each one is pinned to the line at the arrival time: the y comes from the
+   * segment actually drawn, not from the portfolio total the scan happened to report then
+   * (a partially loaded scan used to stamp every bubble with a far smaller number and the
+   * marker landed clamped at the frame edge). Arrivals inside the same five minutes collapse
+   * into one marker with a count, so a multi-token claim reads as one event instead of a pile.
    */
-  const bubblePoints = showBubbles
-    ? events
-        .filter((e) => e.t >= from && e.t <= now)
-        .map((e) => ({
-          ...e,
-          x: padX + Math.min(Math.max((e.t - from) / span, 0), 1) * (W - padX * 2),
-          y: Math.min(Math.max(H - padY - ((e.v - min) / ySpan) * (H - padY * 2), padY), H - padY),
-        }))
-        .sort((a, b) => a.x - b.x)
-        .map((b, i, arr) => {
-          // nudge stacked bubbles so two tokens arriving at once stay readable
-          const prev = arr[i - 1]
-          if (prev && Math.abs(b.x - prev.x) < 26 && Math.abs(b.y - prev.y) < 24) {
-            b.y = Math.min(Math.max(b.y + 26, padY), H - padY)
-          }
-          return b
-        })
-    : []
+  const valueAt = (t: number): number => {
+    if (series.length === 0) return current
+    if (t <= series[0].t) return series[0].v
+    for (let i = 1; i < series.length; i++) {
+      if (t <= series[i].t) {
+        const a = series[i - 1]
+        const b = series[i]
+        const k = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t)
+        return a.v + (b.v - a.v) * k
+      }
+    }
+    return series[series.length - 1].v
+  }
+  const bubbleGroups = new Map<number, InflowEvent[]>()
+  if (showBubbles) {
+    for (const e of events) {
+      if (e.t < from || e.t > now) continue
+      if (e.t < series[0].t - 1 || e.t > series[series.length - 1].t + 1) continue
+      const bucket = Math.round(e.t / (5 * 60_000))
+      const list = bubbleGroups.get(bucket) ?? []
+      list.push(e)
+      bubbleGroups.set(bucket, list)
+    }
+  }
+  const bubblePoints = [...bubbleGroups.values()]
+    .map((list) => {
+      const first = list[0]
+      const v = valueAt(first.t)
+      return {
+        t: first.t,
+        x: padX + Math.min(Math.max((first.t - from) / span, 0), 1) * (W - padX * 2),
+        y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
+        count: list.length,
+        label: [...new Set(list.map((e) => e.symbol))].join(', '),
+        first,
+      }
+    })
+    .sort((a, b) => a.x - b.x)
+    .map((b, i, arr) => {
+      const prev = arr[i - 1]
+      if (prev && Math.abs(b.x - prev.x) < 26 && Math.abs(b.y - prev.y) < 22) {
+        b.y = Math.min(Math.max(b.y + 22, padY), H - padY)
+      }
+      return b
+    })
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-[12px] border border-line bg-ink-850/40">
@@ -1445,13 +1437,18 @@ function ValueChart({
         <div className="pointer-events-none absolute inset-0">
           {bubblePoints.map((b, i) => (
             <div
-              key={`${b.t}-${b.symbol}-${i}`}
+              key={`${b.t}-${b.label}-${i}`}
               className="absolute -translate-x-1/2 -translate-y-1/2"
               style={{ left: `${(b.x / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
-              title={`${b.symbol} balance rose · ${new Date(b.t).toLocaleString()}`}
+              title={`${b.label} arrived · ${new Date(b.t).toLocaleString()}`}
             >
-              <span className="grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
-                <TokenIcon symbol={b.symbol} size={15} chainId={b.chainId ?? undefined} address={b.address} />
+              <span className="relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
+                <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />
+                {b.count > 1 && (
+                  <span className="absolute -right-1 -top-1 grid min-w-[14px] place-items-center rounded-full bg-accent px-1 text-[9px] font-semibold leading-[14px] on-accent">
+                    {b.count}
+                  </span>
+                )}
               </span>
             </div>
           ))}
@@ -1468,8 +1465,7 @@ function ValueChart({
               : 'color-mix(in srgb, var(--color-neg) 12%, transparent)',
           }}
         >
-          {up ? '+' : ''}
-          {deltaPct.toFixed(2)}%
+          {deltaPct == null ? '—' : `${up ? '+' : ''}${deltaPct.toFixed(2)}%`}
         </span>
         <span className="text-[10px] uppercase tracking-[0.6px] text-t3">{range}</span>
       </div>

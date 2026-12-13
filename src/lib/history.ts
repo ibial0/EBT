@@ -17,8 +17,8 @@ export interface HistoryPoint {
 const KEY = 'ebt.portfolioHistory'
 const HOUR = 3_600_000
 const KEEP_DAYS = 90
-/** Five minutes: fine enough to look alive, coarse enough to keep storage tiny. */
-const BUCKET = 5 * 60_000
+/** One minute: a fresh balance moves the line at the next settled scan, not an hour later. */
+const BUCKET = 60_000
 const MAX_POINTS = 4_000
 
 export function loadHistory(): HistoryPoint[] {
@@ -38,19 +38,21 @@ export function loadHistory(): HistoryPoint[] {
 
 export function recordSnapshot(value: number, at = Date.now(), acct?: string): HistoryPoint[] {
   const points = loadHistory()
-  const last = points[points.length - 1]
-  // A reading belongs to the wallets it was read from. When the connected set changes,
-  // leave the line untouched: the total did not fall, we simply stopped seeing part of it.
-  if (last?.acct && acct && last.acct !== acct) return points
-  const owner = acct ?? last?.acct
+  const owner = acct ?? points[points.length - 1]?.acct
+  // A reading belongs to the wallet set it was read from. Keep every set in the store, but never
+  // compare one set's total with another's: the chart filters by `acct` before drawing.
+  const own = owner ? points.filter((p) => p.acct === owner) : points
+  const last = own[own.length - 1]
   let next: HistoryPoint[]
-  if (last && at - last.t < BUCKET) {
-    // Same five-minute bucket: move the point to the newest value so the right edge of
-    // the chart tracks the wallet instead of freezing the first reading of the window.
-    next = [...points.slice(0, -1), { t: at, v: value, acct: owner }]
+  if (last && Math.floor(at / BUCKET) === Math.floor(last.t / BUCKET)) {
+    // Same minute: move this set's newest point to the latest value so the right edge follows
+    // the wallet instead of freezing the first reading of the minute.
+    const idx = points.lastIndexOf(last)
+    next = [...points.slice(0, idx), { t: at, v: value, acct: owner }, ...points.slice(idx + 1)]
   } else {
     next = [...points, { t: at, v: value, acct: owner }]
   }
+  next.sort((a, b) => a.t - b.t)
   if (next.length > MAX_POINTS) next = next.slice(-MAX_POINTS)
   try {
     localStorage.setItem(KEY, JSON.stringify(next))
@@ -58,6 +60,12 @@ export function recordSnapshot(value: number, at = Date.now(), acct?: string): H
     /* storage is optional */
   }
   return next
+}
+
+/** Readings recorded with one wallet set; a line never mixes two sets. */
+export function historyFor(points: HistoryPoint[], acct: string): HistoryPoint[] {
+  if (!acct) return points
+  return points.filter((p) => p.acct === acct)
 }
 
 export function sliceRange(points: HistoryPoint[], range: '1D' | '1W' | '1M'): HistoryPoint[] {

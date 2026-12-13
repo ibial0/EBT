@@ -19,8 +19,10 @@ export interface InflowEvent {
   t: number
   /** when this token last arrived — the hourly gate is measured from here */
   anchor?: number
-  /** portfolio value at that moment, so the bubble can sit on the line */
+  /** portfolio value at that moment (diagnostic); the bubble is drawn on the line instead */
   v: number
+  /** wallet set that observed the arrival, so one wallet's bubbles never appear on another's line */
+  acct?: string
   symbol: string
   /** ERC-20 address, or null for a native balance */
   address: string | null
@@ -70,6 +72,7 @@ export function diffInflows(
   next: FlatHolding[],
   at: number,
   valueNow: number,
+  acct?: string,
 ): InflowEvent[] {
   if (!prev || prev.length === 0) return []
   const before = new Map<string, bigint>()
@@ -88,6 +91,7 @@ export function diffInflows(
       t: at,
       anchor: at,
       v: valueNow,
+      acct,
       symbol: h.symbol,
       address: h.address,
       networkKey: h.networkKey,
@@ -109,7 +113,9 @@ export function diffInflows(
 export function mergeInflows(existing: InflowEvent[], incoming: InflowEvent[]): InflowEvent[] {
   const merged = [...existing].sort((a, b) => a.t - b.t)
   for (const e of incoming) {
-    const same = merged.filter((m) => m.symbol.toUpperCase() === e.symbol.toUpperCase())
+    const same = merged.filter(
+      (m) => (m.acct ?? '') === (e.acct ?? '') && m.symbol.toUpperCase() === e.symbol.toUpperCase(),
+    )
     const last = same[same.length - 1]
     if (!last) {
       merged.push({ ...e, anchor: e.t })
