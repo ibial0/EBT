@@ -29,8 +29,10 @@ import { loadPrices, priceOf, usd } from '../lib/prices'
 import { historyFor, loadHistory, recordSnapshot, sliceRange } from '../lib/history'
 import {
   diffInflows,
+  loadBaseline,
   loadInflows,
   mergeInflows,
+  saveBaseline,
   saveInflows,
   type FlatHolding,
   type InflowEvent,
@@ -150,9 +152,10 @@ export default function Portfolio() {
   })
   const [inflows, setInflows] = useState<InflowEvent[]>(() => loadInflows())
   const prevRowsRef = useRef<FlatHolding[] | null>(null)
-  // A new wallet set has no "previous scan" on this browser; comparing across sets would invent arrivals.
+  // The baseline survives navigation and reloads: a claim made while the Portfolio page was closed
+  // is still detected on the first settled scan, against the holdings stored last time.
   useEffect(() => {
-    prevRowsRef.current = null
+    prevRowsRef.current = acctKey ? loadBaseline(acctKey) : null
   }, [acctKey])
   const [popupGroup, setPopupGroup] = useState<Group | null>(null)
   /** Opened from the Overview for a token that lives on several chains. */
@@ -448,6 +451,7 @@ export default function Portfolio() {
         return next
       })
     }
+    saveBaseline(acctKey, flat)
     prevRowsRef.current = flat
   }, [anyConnected, initialLoading, isFetchingAny, rows, totalUsd])
 
@@ -1331,12 +1335,17 @@ function ValueChart({
     }
     return series[series.length - 1].v
   }
+  const firstT = series[0].t
+  const lastT = series[series.length - 1].t
   const bubbleGroups = new Map<number, InflowEvent[]>()
   if (showBubbles) {
     for (const e of events) {
       if (e.t < from || e.t > now) continue
-      if (e.t < series[0].t - 1 || e.t > series[series.length - 1].t + 1) continue
-      const bucket = Math.round(e.t / (5 * 60_000))
+      if (e.t < firstT - 1) continue
+      // Keep the arrival's real time on the x axis even when the last reading is older: the value
+      // axis uses the line's last known level, so the marker still sits at the right height.
+      const at = Math.min(Math.max(e.t, from), now)
+      const bucket = Math.round(at / (5 * 60_000))
       const list = bubbleGroups.get(bucket) ?? []
       list.push(e)
       bubbleGroups.set(bucket, list)
@@ -1345,12 +1354,13 @@ function ValueChart({
   const bubblePoints = [...bubbleGroups.values()]
     .map((list) => {
       const first = list[0]
-      const v = valueAt(first.t)
+      const at = Math.min(Math.max(first.t, from), now)
+      const v = valueAt(Math.min(at, lastT))
       return {
-        t: first.t,
-        x: padX + Math.min(Math.max((first.t - from) / span, 0), 1) * (W - padX * 2),
+        t: at,
+        x: padX + Math.min(Math.max((at - from) / span, 0), 1) * (W - padX * 2),
         y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
-        count: list.length,
+        count: list.reduce((n, e) => n + (e.count ?? 1), 0),
         label: [...new Set(list.map((e) => e.symbol))].join(', '),
         first,
       }
@@ -1440,7 +1450,7 @@ function ValueChart({
               key={`${b.t}-${b.label}-${i}`}
               className="absolute -translate-x-1/2 -translate-y-1/2"
               style={{ left: `${(b.x / W) * 100}%`, top: `${(b.y / H) * 100}%` }}
-              title={`${b.label} arrived · ${new Date(b.t).toLocaleString()}`}
+              title={`${b.label} arrived · observed ${new Date(b.t).toLocaleString()}${b.count > 1 ? ` · ${b.count} arrivals this hour` : ''}`}
             >
               <span className="relative grid size-[22px] place-items-center rounded-full bg-ink-700 shadow-[0_2px_10px_rgba(0,0,0,0.55)] ring-2 ring-white/25">
                 <TokenIcon symbol={b.first.symbol} size={15} chainId={b.first.chainId ?? undefined} address={b.first.address} />

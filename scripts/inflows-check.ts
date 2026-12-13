@@ -1,0 +1,61 @@
+/**
+ * Inflow detection checks: what becomes a bubble, what stays discovery, and the hourly count.
+ * Run: npm run test:inflows
+ */
+import { diffInflows, mergeInflows, loadBaseline, saveBaseline, type FlatHolding } from '../src/lib/inflows'
+
+let pass = 0
+let fail = 0
+const check = (name: string, ok: boolean, detail = '') => {
+  if (ok) { pass++; console.log('PASS ', name) }
+  else { fail++; console.log('FAIL ', name, detail ? '| ' + detail : '') }
+}
+
+const h = (networkKey: string, symbol: string, amount: bigint, address: string | null = null): FlatHolding => ({
+  networkKey, address, symbol, amount, decimals: 18, chainId: Number(networkKey.split(':')[1]) || null,
+})
+
+const now = 1_800_000_000_000
+
+// 1. a balance that rose produces one bubble with the delta
+let ev = diffInflows([h('eip155:1', 'TSLA', 100n)], [h('eip155:1', 'TSLA', 150n)], now, 10_000, 'acct')
+check('rise produces one event', ev.length === 1 && ev[0].delta === '50' && ev[0].symbol === 'TSLA', JSON.stringify(ev))
+
+// 2. a token first seen on a chain already in the baseline is a claim, not discovery
+ev = diffInflows([h('eip155:1', 'ETH', 1n)], [h('eip155:1', 'ETH', 1n), h('eip155:1', 'AMZN', 7n, '0x00000000000000000000000000000000000000aa')], now, 10_000, 'acct')
+check('new token on a known chain bubbles', ev.length === 1 && ev[0].symbol === 'AMZN' && ev[0].delta === '7', JSON.stringify(ev))
+
+// 3. a brand-new chain in the scan is discovery: no bubbles at all
+ev = diffInflows([h('eip155:1', 'ETH', 1n)], [h('eip155:1', 'ETH', 1n), h('eip155:137', 'USDC', 9n)], now, 10_000, 'acct')
+check('new chain is discovery', ev.length === 0, JSON.stringify(ev))
+
+// 4. no previous baseline means no event (first visit)
+check('null baseline produces nothing', diffInflows(null, [h('eip155:1', 'ETH', 5n)], now, 10_000, 'acct').length === 0)
+
+// 5. same token twice inside the hour = one bubble, count 2
+let merged = mergeInflows([], diffInflows([h('eip155:1', 'TSLA', 1n)], [h('eip155:1', 'TSLA', 2n)], now, 1, 'acct'))
+merged = mergeInflows(merged, diffInflows([h('eip155:1', 'TSLA', 2n)], [h('eip155:1', 'TSLA', 3n)], now + 10 * 60_000, 1, 'acct'))
+check('second claim inside the hour increments count', merged.length === 1 && merged[0].count === 2, JSON.stringify(merged))
+
+// 6. an hour later it earns a second bubble
+merged = mergeInflows(merged, diffInflows([h('eip155:1', 'TSLA', 3n)], [h('eip155:1', 'TSLA', 4n)], now + 70 * 60_000, 1, 'acct'))
+check('a later hour gets its own bubble', merged.length === 2, JSON.stringify(merged.map((m) => m.count)))
+
+// 7. baseline persistence (localStorage shim)
+const store = new Map<string, string>()
+;(globalThis as unknown as { localStorage: Storage }).localStorage = {
+  getItem: (k: string) => store.get(k) ?? null,
+  setItem: (k: string, v: string) => { store.set(k, v) },
+  removeItem: (k: string) => { store.delete(k) },
+  clear: () => store.clear(),
+  key: () => null,
+  length: 0,
+} as Storage
+saveBaseline('acct', [h('eip155:1', 'TSLA', 10n, '0x00000000000000000000000000000000000000bb')])
+saveBaseline('acct', [h('eip155:1', 'AMZN', 5n, '0x00000000000000000000000000000000000000cc')])
+const base = loadBaseline('acct')!
+check('baseline merges chains instead of dropping them', base.length === 2, JSON.stringify(base.map((b) => b.symbol)))
+check('baseline is per wallet set', loadBaseline('other') === null)
+
+console.log(`\n=== ${pass}/${pass + fail} inflow checks passed ===`)
+process.exit(fail ? 1 : 0)

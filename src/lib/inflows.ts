@@ -31,6 +31,8 @@ export interface InflowEvent {
   /** raw amount added, for the tooltip */
   delta: string
   decimals: number
+  /** how many arrivals this bubble represents inside its hour */
+  count?: number
 }
 
 export interface FlatHolding {
@@ -74,19 +76,28 @@ export function diffInflows(
   valueNow: number,
   acct?: string,
 ): InflowEvent[] {
-  if (!prev || prev.length === 0) return []
+  if (!prev) return []
   const before = new Map<string, bigint>()
   for (const h of prev) {
     if (h.amount != null) before.set(keyOf(h), h.amount)
   }
+  // A chain that was already part of the baseline can report a token we have not seen yet: that is
+  // a claim/transfer arriving (faucets do this). A chain absent from the baseline is discovery
+  // catching up, so its whole token list must not become bubbles.
+  const knownNetworks = new Set(prev.map((h) => h.networkKey))
 
   const out: InflowEvent[] = []
   for (const h of next) {
     if (h.amount == null || h.amount <= 0n) continue
     const previous = before.get(keyOf(h))
-    // A key we never read before is discovery catching up, not a receive: no bubble.
-    if (previous == null) continue
-    if (h.amount <= previous) continue
+    let delta: bigint
+    if (previous == null) {
+      if (!knownNetworks.has(h.networkKey)) continue
+      delta = h.amount
+    } else {
+      if (h.amount <= previous) continue
+      delta = h.amount - previous
+    }
     out.push({
       t: at,
       anchor: at,
@@ -96,8 +107,9 @@ export function diffInflows(
       address: h.address,
       networkKey: h.networkKey,
       chainId: h.chainId ?? null,
-      delta: (h.amount - previous).toString(),
+      delta: delta.toString(),
       decimals: h.decimals,
+      count: 1,
     })
   }
   return out
@@ -118,18 +130,83 @@ export function mergeInflows(existing: InflowEvent[], incoming: InflowEvent[]): 
     )
     const last = same[same.length - 1]
     if (!last) {
-      merged.push({ ...e, anchor: e.t })
+      merged.push({ ...e, anchor: e.t, count: e.count ?? 1 })
       continue
     }
     // The same scan can report the same arrival twice; keep one.
     if (last.t === e.t) continue
     const gate = last.anchor ?? last.t
     if (e.t - gate < MERGE_MS) {
+      // Same token inside the hour: one bubble, and the badge counts the arrivals.
       const idx = merged.indexOf(last)
-      merged[idx] = { ...last, anchor: e.t }
+      merged[idx] = { ...last, anchor: e.t, count: (last.count ?? 1) + (e.count ?? 1) }
       continue
     }
-    merged.push({ ...e, anchor: e.t })
+    merged.push({ ...e, anchor: e.t, count: e.count ?? 1 })
   }
   return merged.sort((a, b) => a.t - b.t).slice(-MAX_EVENTS)
+}
+
+
+/* ───────────── persistent holdings baseline ─────────────
+ * The diff above only works when two scans can be compared. The Portfolio page remounts whenever
+ * the user visits Faucets, so an in-memory baseline is empty exactly when the claims happen.
+ * Persisting the last settled holdings per wallet set lets the first scan after a claim compare
+ * against what was there before.
+ */
+const BASE_KEY = 'ebt.holdingsBaseline.v1'
+
+type BaselineMap = Record<string, FlatHolding[]>
+
+function loadBaselines(): BaselineMap {
+  try {
+    const raw = localStorage.getItem(BASE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as BaselineMap) : {}
+  } catch {
+    return {}
+  }
+}
+
+type StoredHolding = Omit<FlatHolding, 'amount'> & { amount: string | null; seenAt?: number }
+
+const toStored = (h: FlatHolding): StoredHolding => ({ ...h, amount: h.amount == null ? null : h.amount.toString() })
+const fromStored = (h: StoredHolding): FlatHolding => ({
+  ...h,
+  amount: h.amount == null ? null : BigInt(h.amount),
+})
+
+export function loadBaseline(acct: string): FlatHolding[] | null {
+  if (!acct) return null
+  const all = loadBaselines() as unknown as Record<string, StoredHolding[]>
+  const list = all[acct]
+  if (!Array.isArray(list)) return null
+  try {
+    return list.map(fromStored)
+  } catch {
+    return null
+  }
+}
+
+/** Merge the settled scan into the stored baseline: a token missing because a chain timed out keeps
+ *  its old amount instead of looking like a drop followed by a fake arrival. */
+export function saveBaseline(acct: string, holdings: FlatHolding[]) {
+  if (!acct) return
+  const all = loadBaselines()
+  const previous = (all[acct] ?? []) as unknown as StoredHolding[]
+  const now = Date.now()
+  const merged = new Map<string, StoredHolding>()
+  // Keep a token that a timed-out chain failed to report, but only for a day: after that, its old
+  // amount is stale and would hide a smaller later claim.
+  for (const h of previous) if (now - (h.seenAt ?? now) < 24 * 3_600_000) merged.set(keyOf(h as unknown as FlatHolding), h)
+  for (const h of holdings) {
+    if (h.amount != null && h.amount > 0n) merged.set(keyOf(h), { ...toStored(h), seenAt: now })
+  }
+  all[acct] = [...merged.values()] as unknown as FlatHolding[]
+  try {
+    localStorage.setItem(BASE_KEY, JSON.stringify(all))
+  } catch {
+    /* storage is optional */
+  }
 }
