@@ -458,13 +458,13 @@ export default function Portfolio() {
         if (!changed) return
         const resolved = new Map(
           events
-            .flatMap((e) => (e.items ?? []).map((it) => [`${e.symbol}|${e.networkKey}|${it.t}|${it.delta}`, it] as const)),
+            .flatMap((e) => (e.items ?? []).map((it) => [`${e.symbol}|${it.t}|${it.delta}`, it] as const)),
         )
         setInflows((prev) => {
           const next = prev.map((ev) => ({
             ...ev,
             items: ev.items?.map((it) => {
-              const fresh = resolved.get(`${ev.symbol}|${ev.networkKey}|${it.t}|${it.delta}`)
+              const fresh = resolved.get(`${ev.symbol}|${it.t}|${it.delta}`)
               return fresh ? { ...it, ts: fresh.ts, tx: fresh.tx, chainId: it.chainId ?? fresh.chainId, networkKey: it.networkKey ?? fresh.networkKey, address: it.address ?? fresh.address } : it
             }),
           }))
