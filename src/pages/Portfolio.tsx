@@ -6,6 +6,7 @@ import { useAccount } from 'wagmi'
 import { formatUnits } from 'viem'
 import type { Address } from 'viem'
 import { CHAINS, getChain } from '../config/chains'
+import { resolveInflowTimes } from '../lib/arrivalTimes'
 import { NON_EVM_NETWORKS, getNetwork, type NetworkEntry } from '../config/networks'
 import { Badge, Button, ChainLogo, NetworkLogo, Empty, Modal, Spinner, TokenIcon, notify, AllChainsMark } from '../components/ui'
 import { ConnectButton } from '../components/Layout'
@@ -450,6 +451,26 @@ export default function Portfolio() {
         const next = mergeInflows(prev, events)
         saveInflows(next)
         return next
+      })
+      // Balance diffs are timestamped at scan time; recover the real block time of each ERC-20
+      // transfer in the background and patch it in, so multi-chain claims read in true order.
+      void resolveInflowTimes(events, address ?? '').then((changed) => {
+        if (!changed) return
+        const resolved = new Map(
+          events
+            .flatMap((e) => (e.items ?? []).map((it) => [`${e.symbol}|${e.networkKey}|${it.t}|${it.delta}`, it] as const)),
+        )
+        setInflows((prev) => {
+          const next = prev.map((ev) => ({
+            ...ev,
+            items: ev.items?.map((it) => {
+              const fresh = resolved.get(`${ev.symbol}|${ev.networkKey}|${it.t}|${it.delta}`)
+              return fresh ? { ...it, ts: fresh.ts, tx: fresh.tx, chainId: it.chainId ?? fresh.chainId, networkKey: it.networkKey ?? fresh.networkKey, address: it.address ?? fresh.address } : it
+            }),
+          }))
+          saveInflows(next)
+          return next
+        })
       })
     }
     saveBaseline(acctKey, flat)
@@ -1228,7 +1249,9 @@ function ValueChart({
   const H = 220
   // Breathing room on all four sides: a spike must never touch the frame, and the newest
   // point keeps a clear gap from the right border instead of sitting in the corner.
-  const padX = 24
+  // The line must meet the frame: no side padding. Bubbles are clamped separately so a marker
+  // at the newest reading is not half-clipped by the rounded border.
+  const padX = 0
   const padY = 32
   const [openKey, setOpenKey] = useState<string | null>(null)
   const chartRef = useRef<HTMLDivElement | null>(null)
@@ -1343,7 +1366,9 @@ function ValueChart({
    */
   const valueAt = (t: number): number => (series.length === 0 ? current : lineValueAt(series, t))
   const firstT = series[0].t
-  const bubbleGroups = new Map<number, { events: InflowEvent[]; t: number; v: number }>()
+  // One bubble per token, never one per time bucket: LINK arriving while MON is arriving is a
+  // different asset and needs its own marker, even when both land in the same five minutes.
+  const bubbleGroups = new Map<string, { events: InflowEvent[]; t: number; v: number }>()
   if (showBubbles) {
     for (const e of events) {
       // `anchor` is the latest arrival for a merged hourly bubble; `t` stays the first one.
@@ -1355,11 +1380,16 @@ function ValueChart({
       // exact vertex the line passes through, so x and y belong to the same measured point.
       const anchor = bubbleAnchor(series, latest)
       if (!anchor) continue
-      const bucket = Math.round(anchor.t / (5 * 60_000))
-      const g = bubbleGroups.get(bucket) ?? { events: [], t: anchor.t, v: anchor.v }
+      const symbol = e.symbol.toUpperCase()
+      const g = bubbleGroups.get(symbol) ?? { events: [], t: anchor.t, v: anchor.v }
       g.events.push(e)
-      g.v = Math.max(g.v, anchor.v)
-      bubbleGroups.set(bucket, g)
+      // The marker rides the newest arrival so it sits on the head of the line, and its badge
+      // counts every arrival of this token inside the hour.
+      if (anchor.t >= g.t) {
+        g.t = anchor.t
+        g.v = anchor.v
+      }
+      bubbleGroups.set(symbol, g)
     }
   }
   const bubblePoints = [...bubbleGroups.values()]
@@ -1380,11 +1410,12 @@ function ValueChart({
     })
     .sort((a, b) => a.x - b.x)
     .map((b, i, arr) => {
-      const prev = arr[i - 1]
-      // Never move a marker off its value just because two arrivals sit close together: that is how
-      // a later, larger receive ended up rendered below an earlier, smaller one. Instead spread the
-      // overlapping markers sideways, leaving each y exactly on the line.
-      b.dx = prev && Math.abs(b.x - prev.x) < 26 && Math.abs(b.y - prev.y) < 22 ? 14 : 0
+      // Never move a marker off its value just because two tokens arrive together. Spread the
+      // overlapping markers sideways — 0, +24, -24, +48 … — so every badge stays readable and every
+      // y stays exactly on the line.
+      const placed = arr.slice(0, i).filter((p) => Math.abs(p.y - b.y) < 20)
+      const offsets = [0, 24, -24, 48, -48, 72, -72, 96, -96]
+      b.dx = offsets.find((dx) => !placed.some((p) => Math.abs(p.x + (p.dx ?? 0) + dx - (b.x)) < 24 && Math.abs(p.y - b.y) < 20)) ?? 0
       return b
     })
 
@@ -1458,11 +1489,11 @@ function ValueChart({
       )}
 
       {bubblePoints.length > 0 && (
-        <div className="pointer-events-none absolute inset-0">
+        <div className="pointer-events-none absolute inset-0 z-10">
           {bubblePoints.map((b, i) => {
             const key = `${b.t}-${b.label}-${i}`
             const selected = openKey === key
-            const bx = ((b.x + (b.dx ?? 0)) / W) * 100
+            const bx = (Math.min(Math.max(b.x + (b.dx ?? 0), 12), W - 12) / W) * 100
             const by = (b.y / H) * 100
             const rightSide = b.x < W * 0.62
             return (
@@ -1490,7 +1521,7 @@ function ValueChart({
                 </button>
                 {selected && (
                   <div
-                    className="pointer-events-auto absolute z-20 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+                    className="pointer-events-auto absolute z-30 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
                     style={{
                       left: rightSide ? 'calc(100% + 12px)' : 'auto',
                       right: rightSide ? 'auto' : 'calc(100% + 12px)',
@@ -1521,14 +1552,19 @@ function ValueChart({
                           const pretty = frac
                             ? `${BigInt(whole).toLocaleString()}.${frac.slice(0, 4).replace(/0+$/, '')}`.replace(/\.$/, '')
                             : BigInt(whole).toLocaleString()
-                          const time = new Date(it.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                          const at = it.ts ?? it.t
+                          const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                          const chain = getChain(it.chainId ?? e.chainId ?? 0)?.short
                           return (
-                            <li key={`${e.symbol}-${it.t}-${idx}`} className="flex items-center gap-1.5 text-[11px]">
-                              <TokenIcon symbol={e.symbol} size={13} chainId={e.chainId ?? undefined} address={e.address} />
-                              <span className={`mono font-medium ${negative ? 'text-neg' : 'text-pos'}`}>
-                                {negative ? '−' : '+'}
-                                {pretty} {e.symbol}
-                              </span>
+                            <li key={`${e.symbol}-${it.t}-${idx}`} className="flex items-start gap-1.5 text-[11px]">
+                              <TokenIcon symbol={e.symbol} size={13} chainId={it.chainId ?? e.chainId ?? undefined} address={it.address ?? e.address} />
+                              <div className="min-w-0">
+                                <div className={`mono font-medium ${negative ? 'text-neg' : 'text-pos'}`}>
+                                  {negative ? '−' : '+'}
+                                  {pretty} {e.symbol}
+                                </div>
+                                {chain && <div className="truncate text-[9px] leading-[10px] text-t3">{chain}</div>}
+                              </div>
                               <span className="ml-auto shrink-0 mono text-[10px] text-t3">{time}</span>
                               {!e.items?.length && (e.count ?? 1) > 1 && (
                                 <span className="shrink-0 text-[9px] text-t3">×{e.count}</span>

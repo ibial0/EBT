@@ -34,7 +34,7 @@ export interface InflowEvent {
   /** how many arrivals this bubble represents inside its hour */
   count?: number
   /** each observed arrival inside the hour, oldest first, for the bubble popover */
-  items?: Array<{ t: number; delta: string; v: number }>
+  items?: Array<{ t: number; delta: string; v: number; chainId?: number; networkKey?: string; address?: string | null; ts?: number; tx?: string }>
 }
 
 export interface FlatHolding {
@@ -105,7 +105,7 @@ export function diffInflows(
       delta: delta.toString(),
       decimals: h.decimals,
       count: 1,
-      items: [{ t: at, delta: delta.toString(), v: valueNow }],
+      items: [{ t: at, delta: delta.toString(), v: valueNow, chainId: h.chainId ?? undefined, networkKey: h.networkKey, address: h.address }],
     })
   }
   return out

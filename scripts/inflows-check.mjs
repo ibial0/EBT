@@ -27,7 +27,7 @@ function diffInflows(prev, next, at, valueNow, acct) {
       delta: delta.toString(),
       decimals: h2.decimals,
       count: 1,
-      items: [{ t: at, delta: delta.toString(), v: valueNow }]
+      items: [{ t: at, delta: delta.toString(), v: valueNow, chainId: h2.chainId ?? void 0, networkKey: h2.networkKey, address: h2.address }]
     });
   }
   return out;
