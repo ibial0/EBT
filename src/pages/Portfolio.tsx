@@ -1402,6 +1402,7 @@ function ValueChart({
         y: Math.min(Math.max(H - padY - ((v - min) / ySpan) * (H - padY * 2), padY), H - padY),
         v,
         dx: 0,
+        dxPx: 0,
         count: g.events.reduce((n, e) => n + (e.count ?? 1), 0),
         label: [...new Set(g.events.map((e) => e.symbol))].join(', '),
         events: [...g.events].sort((a, b) => a.t - b.t),
@@ -1411,11 +1412,12 @@ function ValueChart({
     .sort((a, b) => a.x - b.x)
     .map((b, i, arr) => {
       // Never move a marker off its value just because two tokens arrive together. Spread the
-      // overlapping markers sideways — 0, +24, -24, +48 … — so every badge stays readable and every
-      // y stays exactly on the line.
+      // overlapping markers sideways in *pixels* (a viewBox unit is smaller than a CSS pixel on a
+      // 700px card), so every badge stays readable and every y stays exactly on the line.
       const placed = arr.slice(0, i).filter((p) => Math.abs(p.y - b.y) < 20)
-      const offsets = [0, 24, -24, 48, -48, 72, -72, 96, -96]
-      b.dx = offsets.find((dx) => !placed.some((p) => Math.abs(p.x + (p.dx ?? 0) + dx - (b.x)) < 24 && Math.abs(p.y - b.y) < 20)) ?? 0
+      const unit = W / 700 // approximate px→viewBox; collision is about visual clearance
+      const room = b.x > W * 0.75 ? [0, -28, -56, -84] : b.x < W * 0.25 ? [0, 28, 56, 84] : [0, 28, -28, 56, -56, 84, -84]
+      b.dxPx = room.find((dx) => !placed.some((p) => Math.abs(p.x + (p.dxPx ?? 0) / unit - (b.x + dx / unit)) < 26 && Math.abs(p.y - b.y) < 20)) ?? 0
       return b
     })
 
@@ -1500,8 +1502,8 @@ function ValueChart({
               <div
                 key={key}
                 data-open-bubble={selected ? 'true' : undefined}
-                className="absolute -translate-x-1/2 -translate-y-1/2"
-                style={{ left: `${bx}%`, top: `${by}%` }}
+                className="absolute"
+                style={{ left: `${bx}%`, top: `${by}%`, transform: `translate(calc(-50% + ${b.dxPx ?? 0}px), -50%)` }}
               >
                 <button
                   type="button"
@@ -1521,7 +1523,7 @@ function ValueChart({
                 </button>
                 {selected && (
                   <div
-                    className="pointer-events-auto absolute z-30 w-[196px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
+                    className="pointer-events-auto absolute z-30 w-[210px] rounded-[10px] border border-line-strong bg-ink-800/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-sm"
                     style={{
                       left: rightSide ? 'calc(100% + 12px)' : 'auto',
                       right: rightSide ? 'auto' : 'calc(100% + 12px)',
@@ -1536,7 +1538,7 @@ function ValueChart({
                       aria-hidden
                     />
                     <p className="mb-1.5 text-[9px] uppercase tracking-[0.6px] text-t3">Arrivals</p>
-                    <ul className="max-h-[150px] space-y-1.5 overflow-y-auto pr-0.5">
+                    <ul className="max-h-[230px] space-y-1.5 overflow-y-auto pr-0.5">
                       {b.events
                         .flatMap((e) => {
                           const rows = e.items?.length ? e.items : [{ t: e.t, delta: e.delta, v: e.v }]

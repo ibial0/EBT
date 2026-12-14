@@ -129,8 +129,14 @@ export function mergeInflows(existing: InflowEvent[], incoming: InflowEvent[]): 
       merged.push({ ...e, anchor: e.t, count: e.count ?? 1 })
       continue
     }
-    // The same scan can report the same arrival twice; keep one.
-    if (last.t === e.t) continue
+    // The same scan can report one arrival twice (same chain, same amount, same instant); those
+    // are duplicates. But different chains claiming the same token inside one scan share the scan
+    // timestamp too, and those MUST merge into the hourly bubble instead of being skipped.
+    const previous = last.items ?? [{ t: last.t, delta: last.delta, v: last.v, networkKey: last.networkKey, address: last.address }]
+    const duplicate = previous.some(
+      (it) => Math.abs(it.t - e.t) < 2_000 && (it.networkKey ?? '') === e.networkKey && it.delta === e.delta,
+    )
+    if (duplicate) continue
     const gate = last.anchor ?? last.t
     if (e.t - gate < MERGE_MS) {
       // Same token inside the hour: one bubble. It rides the newest arrival (the line's head),

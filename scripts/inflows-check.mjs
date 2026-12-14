@@ -43,7 +43,11 @@ function mergeInflows(existing, incoming) {
       merged2.push({ ...e, anchor: e.t, count: e.count ?? 1 });
       continue;
     }
-    if (last.t === e.t) continue;
+    const previous = last.items ?? [{ t: last.t, delta: last.delta, v: last.v, networkKey: last.networkKey, address: last.address }];
+    const duplicate = previous.some(
+      (it) => Math.abs(it.t - e.t) < 2e3 && (it.networkKey ?? "") === e.networkKey && it.delta === e.delta
+    );
+    if (duplicate) continue;
     const gate = last.anchor ?? last.t;
     if (e.t - gate < MERGE_MS) {
       const idx = merged2.indexOf(last);
@@ -164,6 +168,12 @@ globalThis.localStorage = {
 saveBaseline("acct", [h("eip155:1", "TSLA", 10n, "0x00000000000000000000000000000000000000bb")]);
 saveBaseline("acct", [h("eip155:1", "AMZN", 5n, "0x00000000000000000000000000000000000000cc")]);
 var base = loadBaseline("acct");
+{
+  const at = now;
+  const a = diffInflows([h("eip155:1", "LINK", 0n, "0x0")], [h("eip155:1", "LINK", 25n, "0x0"), h("eip155:10", "LINK", 25n, "0x1")], at, 1e3, "acct");
+  const m = mergeInflows([], a);
+  check("same-scan multi-chain claims merge into one bubble", m.length === 1 && m[0].count === 2 && (m[0].items?.length ?? 0) === 2, JSON.stringify({ a: a.length, m }));
+}
 check("baseline merges chains instead of dropping them", base.length === 2, JSON.stringify(base.map((b) => b.symbol)));
 check("baseline is per wallet set", loadBaseline("other") === null);
 console.log(`
