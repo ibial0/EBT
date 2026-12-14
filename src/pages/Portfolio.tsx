@@ -1410,16 +1410,31 @@ function ValueChart({
       }
     })
     .sort((a, b) => a.x - b.x)
-    .map((b, i, arr) => {
-      // Never move a marker off its value just because two tokens arrive together. Spread the
-      // overlapping markers sideways in *pixels* (a viewBox unit is smaller than a CSS pixel on a
-      // 700px card), so every badge stays readable and every y stays exactly on the line.
-      const placed = arr.slice(0, i).filter((p) => Math.abs(p.y - b.y) < 20)
-      const unit = W / 700 // approximate px→viewBox; collision is about visual clearance
-      const room = b.x > W * 0.75 ? [0, -28, -56, -84] : b.x < W * 0.25 ? [0, 28, 56, 84] : [0, 28, -28, 56, -56, 84, -84]
-      b.dxPx = room.find((dx) => !placed.some((p) => Math.abs(p.x + (p.dxPx ?? 0) / unit - (b.x + dx / unit)) < 26 && Math.abs(p.y - b.y) < 20)) ?? 0
-      return b
-    })
+  // Co-located tokens (same reading, same y) get lanes so no badge is ever hidden under another.
+  // Work in approximate card pixels, then clamp the whole lane group inside the frame.
+  {
+    const pxOf = (x: number) => (x / W) * 700
+    const groups = new Map<string, typeof bubblePoints>()
+    for (const b of bubblePoints) {
+      const key = `${Math.round(b.x / 24)}:${Math.round(b.y / 6)}`
+      const arr = groups.get(key) ?? []
+      arr.push(b)
+      groups.set(key, arr)
+    }
+    for (const arr of groups.values()) {
+      if (arr.length === 1) { arr[0].dxPx = 0; continue }
+      const sorted = [...arr].sort((a, b) => a.label.localeCompare(b.label))
+      const spacing = 30
+      const offsets = sorted.map((_, i) => (i - (sorted.length - 1) / 2) * spacing)
+      const bases = sorted.map((b) => pxOf(b.x))
+      const min = Math.min(...bases.map((x, i) => x + offsets[i]))
+      const max = Math.max(...bases.map((x, i) => x + offsets[i]))
+      let shift = 0
+      if (max > 688) shift = 688 - max
+      if (min + shift < 14) shift = 14 - min
+      sorted.forEach((b, i) => { b.dxPx = offsets[i] + shift })
+    }
+  }
 
   return (
     <div ref={chartRef} className="relative h-full w-full overflow-hidden rounded-[12px] border border-line bg-ink-850/40">
