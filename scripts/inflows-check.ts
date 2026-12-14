@@ -66,7 +66,7 @@ const base = loadBaseline('acct')!
 // 8. one scan, same token, different chains: one bubble with both arrivals (not a dropped duplicate)
 {
   const at = now
-  const a = diffInflows([h('eip155:1', 'LINK', 0n, '0x0')], [h('eip155:1', 'LINK', 25n, '0x0'), h('eip155:10', 'LINK', 25n, '0x1')], at, 1000, 'acct')
+  const a = diffInflows([h('eip155:1', 'LINK', 0n, '0x0'), h('eip155:10', 'LINK', 0n, '0x1')], [h('eip155:1', 'LINK', 25n, '0x0'), h('eip155:10', 'LINK', 25n, '0x1')], at, 1000, 'acct')
   const m = mergeInflows([], a)
   check('same-scan multi-chain claims merge into one bubble', m.length === 1 && m[0].count === 2 && (m[0].items?.length ?? 0) === 2, JSON.stringify({ a: a.length, m }))
 }

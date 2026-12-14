@@ -170,7 +170,7 @@ saveBaseline("acct", [h("eip155:1", "AMZN", 5n, "0x00000000000000000000000000000
 var base = loadBaseline("acct");
 {
   const at = now;
-  const a = diffInflows([h("eip155:1", "LINK", 0n, "0x0")], [h("eip155:1", "LINK", 25n, "0x0"), h("eip155:10", "LINK", 25n, "0x1")], at, 1e3, "acct");
+  const a = diffInflows([h("eip155:1", "LINK", 0n, "0x0"), h("eip155:10", "LINK", 0n, "0x1")], [h("eip155:1", "LINK", 25n, "0x0"), h("eip155:10", "LINK", 25n, "0x1")], at, 1e3, "acct");
   const m = mergeInflows([], a);
   check("same-scan multi-chain claims merge into one bubble", m.length === 1 && m[0].count === 2 && (m[0].items?.length ?? 0) === 2, JSON.stringify({ a: a.length, m }));
 }
