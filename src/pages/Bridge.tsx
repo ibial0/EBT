@@ -1457,34 +1457,32 @@ export default function Bridge() {
     if (!isCanonicalWithdraw || amountIn <= 0n || !address) return
     setBusy('start')
     const human = formatUnits(amountIn, 18)
-    const item = addActivity({
-      kind: 'bridge',
-      provider: 'orbit',
-      fromChainId: fromId,
-      toChainId: toId,
-      owner: address,
-      tokenIn: { symbol: source?.symbol ?? 'ETH', decimals: 18 },
-      amountIn: human,
-      amountOut: human,
-      status: 'pending',
-      steps: [
-        { key: 'withdraw', label: `Withdraw on ${fromShort}`, status: 'active', chainId: fromId },
-        { key: 'confirm', label: `Wait for ${toShort} confirmation`, status: 'pending', chainId: toId },
-        { key: 'claim', label: `Claim on ${toShort}`, status: 'pending', chainId: toId },
-      ],
-      meta: { routeType: 'orbit-withdraw', routeLabel: 'Canonical withdrawal', txCount: 2, etaMs: 2700000 },
-    })
     try {
+      // Sign first; only a real transaction becomes activity. A dismissed prompt must not leave
+      // a phantom "in flight" bridge sitting in the ledger for days.
       const hash = await initiateWithdrawEth(fromId, amountIn)
-      updateStep(item.id, 'withdraw', { status: 'done', hash })
-      updateStep(item.id, 'confirm', { status: 'active' })
+      const item = addActivity({
+        kind: 'bridge',
+        provider: 'orbit',
+        fromChainId: fromId,
+        toChainId: toId,
+        owner: address,
+        tokenIn: { symbol: source?.symbol ?? 'ETH', decimals: 18 },
+        amountIn: human,
+        amountOut: human,
+        status: 'pending',
+        steps: [
+          { key: 'withdraw', label: `Withdraw on ${fromShort}`, status: 'done', chainId: fromId, hash },
+          { key: 'confirm', label: `Wait for ${toShort} confirmation`, status: 'active', chainId: toId },
+          { key: 'claim', label: `Claim on ${toShort}`, status: 'pending', chainId: toId },
+        ],
+        meta: { routeType: 'orbit-withdraw', routeLabel: 'Canonical withdrawal', txCount: 2, etaMs: 2700000 },
+      })
       rememberWithdrawal({ txHash: hash, fromId, toId, amount: human, createdAt: Date.now(), activityId: item.id })
       notify(`Withdrawal started. Claim it from Activity once ${toShort} confirms.`, 'success')
       setAmount('')
     } catch (e) {
       const d = decodeTxError(e, fromId)
-      updateStep(item.id, 'withdraw', { status: 'failed', note: d.detail })
-      finalizeFromSteps(item.id)
       notify(`${d.title}: ${d.detail}`, 'error')
     } finally {
       setBusy(null)

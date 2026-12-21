@@ -235,3 +235,36 @@ export function useActivityItem(id: string | undefined): ActivityItem | undefine
     return hit && (hit.owner ?? '').toLowerCase() === needle ? hit : undefined
   }, [all, address, id])
 }
+
+
+/**
+ * A pending record with no transaction hash was never signed: the wallet prompt was dismissed,
+ * the tab closed, or the signature was rejected before anything was broadcast. Those must not sit
+ * "in flight" for days. Anything older than ten minutes without a single hash is closed honestly.
+ */
+export function reconcileUnsigned(now = Date.now()): number {
+  load()
+  const cutoff = now - 10 * 60_000
+  let changed = 0
+  items = items.map((i) => {
+    if (i.status !== 'pending' && i.status !== 'draft') return i
+    if (i.steps.some((s) => Boolean(s.hash))) return i
+    if (i.createdAt > cutoff) return i
+    changed++
+    return {
+      ...i,
+      status: 'cancelled' as ActivityStatus,
+      updatedAt: now,
+      steps: i.steps.map((s) =>
+        s.status === 'done' || s.status === 'failed' || s.status === 'skipped'
+          ? s
+          : { ...s, status: 'skipped' as StepStatus, note: 'Never signed — nothing was sent.', updatedAt: now },
+      ),
+    }
+  })
+  if (changed) {
+    persist()
+    emit()
+  }
+  return changed
+}

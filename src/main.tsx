@@ -17,6 +17,8 @@ import './index.css'
 import { wagmiConfig } from './lib/wallet'
 import { initCustomDexes } from './lib/customDex'
 import { resumeTracking } from './lib/tracker'
+import { reconcileUnsigned } from './lib/activity'
+import { syncOrbitConfirmations } from './lib/orbitWatch'
 import { resumeDepositTracking } from './lib/depositTrack'
 import { resumeOrbitTracking } from './lib/orbitTrack'
 import { resumeAcrossTracking } from './lib/acrossTrack'
@@ -31,10 +33,20 @@ const queryClient = new QueryClient({
 function Root() {
   useEffect(() => {
     initCustomDexes()
+    // Ghost drafts (never signed) must not stay "in flight"; confirmed Orbit withdrawals must keep
+    // advancing even when the user never reopens the Activity page.
+    reconcileUnsigned()
+    void syncOrbitConfirmations()
+    const orbitTimer = window.setInterval(() => void syncOrbitConfirmations(), 30_000)
+    const ghostTimer = window.setInterval(() => reconcileUnsigned(), 5 * 60_000)
     resumeTracking()
     resumeAcrossTracking()
     resumeDepositTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
     resumeOrbitTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
+      return () => {
+      window.clearInterval(orbitTimer)
+      window.clearInterval(ghostTimer)
+    }
   }, [])
   return (
     <WagmiProvider config={wagmiConfig}>
