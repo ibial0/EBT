@@ -11,6 +11,8 @@ import type { ActivityItem } from './activity'
 import { listActivity, updateActivity } from './activity'
 import { getChain } from '../config/chains'
 import { fmt } from './format'
+import { getAccount } from 'wagmi/actions'
+import { wagmiConfig } from './wallet'
 
 export interface PendingView {
   id: string
@@ -104,7 +106,9 @@ export function useFinishFlash(): [Flash | null, () => void] {
 
   useEffect(() => {
     const check = () => {
+      const flashOwner = (getAccount(wagmiConfig).address ?? '').toLowerCase()
       for (const item of listActivity()) {
+        if (!flashOwner || (item.owner ?? '').toLowerCase() !== flashOwner) continue
         if (item.status === 'complete' && !item.meta?.notified) {
           updateActivity(item.id, { meta: { ...(item.meta ?? {}), notified: true } })
           if (seen.current.has(item.id)) continue

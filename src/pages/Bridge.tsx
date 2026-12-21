@@ -17,7 +17,7 @@ import { buildStargateEthSend, quoteStargateEth, stargateEthPool } from '../lib/
 import { executeCcipBridge, quoteCcipFee } from '../lib/ccip'
 import { lastSelection } from '../lib/lastSelection'
 import { claimOrbitActivity } from '../lib/claim'
-import { listActivity } from '../lib/activity'
+import { activityForOwner } from '../lib/activity'
 import {
   WORMHOLE_BRIDGE,
   buildCompleteTransfer,
@@ -552,9 +552,11 @@ export default function Bridge() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Resume any Wormhole claim that was still waiting for its VAA when the tab was closed.
+  // Resume any Wormhole claim that was still waiting for its VAA when the tab was closed —
+  // only for the wallet that is connected now.
   useEffect(() => {
-    for (const a of listActivity()) {
+    if (!address) return
+    for (const a of activityForOwner(address)) {
       if (a.provider !== 'wormhole' || a.status === 'complete') continue
       const meta = a.meta as
         | { whEmitter?: string; whSequence?: string; whSource?: number; whBridge?: string; whDestBridge?: string }
@@ -574,7 +576,7 @@ export default function Bridge() {
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [address])
 
   // Keep the pair the user picked when they visit Portfolio/Swap and come back. A reload clears it.
   useEffect(() => {
@@ -604,6 +606,10 @@ export default function Bridge() {
   const [routeIdx, setRouteIdx] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | undefined>()
+  // A transfer's progress belongs to the wallet that started it: switching or disconnecting hides it.
+  useEffect(() => {
+    setActiveId(undefined)
+  }, [address])
 
   const fromExtra = fromId < 0 ? EXTRA_BRIDGE_MAP.get(fromId) : undefined
   const toExtra = toId < 0 ? EXTRA_BRIDGE_MAP.get(toId) : undefined
@@ -1047,6 +1053,7 @@ export default function Bridge() {
   }, [fromId, toId])
 
   const activity = activeId ? getActivity(activeId) : undefined
+  const activityOwned = activity && address && activity.owner?.toLowerCase() === address.toLowerCase() ? activity : undefined
 
   async function ensureChain(id: number) {
     await ensureWalletChain(id)

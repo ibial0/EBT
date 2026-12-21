@@ -15,6 +15,8 @@ import { getActivity, listActivity, updateActivity, updateStep, appendStep, fina
 import { getChain } from '../config/chains'
 import { getPortalAddress } from './opstack'
 import type { ChainCfg } from '../config/chains'
+import { getAccount } from 'wagmi/actions'
+import { wagmiConfig } from './wallet'
 
 const DEPOSIT_EVENT =
   'event TransactionDeposited(address indexed from, address indexed to, uint256 indexed version, bytes opaqueData)'
@@ -262,7 +264,10 @@ export function startDepositTracking(
 
 /** Resume every unfinished OP Stack deposit when the app loads. */
 export function resumeDepositTracking(clients: (id: number) => PublicClient | null | undefined) {
+  const owner = (getAccount(wagmiConfig).address ?? '').toLowerCase()
+  if (!owner) return
   for (const item of listActivity()) {
+    if ((item.owner ?? '').toLowerCase() !== owner) continue
     if (item.provider !== 'opstack' || item.status === 'complete') continue
     const from = getChain(item.fromChainId)
     const to = getChain(item.toChainId)

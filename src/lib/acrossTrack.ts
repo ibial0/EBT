@@ -5,6 +5,8 @@
  */
 import { fetchAcrossStatus } from './across'
 import { finalizeFromSteps, getActivity, listActivity, updateStep, appendStep } from './activity'
+import { getAccount } from 'wagmi/actions'
+import { wagmiConfig } from './wallet'
 
 const running = new Map<string, number>()
 
@@ -88,7 +90,10 @@ export function startAcrossTracking(id: string, opts?: { maxMinutes?: number; on
 }
 
 export function resumeAcrossTracking() {
+  const owner = (getAccount(wagmiConfig).address ?? '').toLowerCase()
+  if (!owner) return
   for (const item of listActivity()) {
+    if ((item.owner ?? '').toLowerCase() !== owner) continue
     if (item.provider !== 'across' || item.status === 'complete' || item.status === 'cancelled') continue
     const depStep = item.steps.find((s) => s.key.startsWith('leg') && s.hash)
     if (depStep?.hash) startAcrossTracking(item.id)

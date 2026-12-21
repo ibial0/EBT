@@ -184,6 +184,9 @@ export default function Swap() {
   const flowTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   useEffect(() => () => { flowTimersRef.current.forEach(clearTimeout) }, [])
   const [activeId, setActiveId] = useState<string | undefined>()
+  useEffect(() => {
+    setActiveId(undefined)
+  }, [address])
   const [debounced, setDebounced] = useState('')
   const [showChainPick, setShowChainPick] = useState(false)
 
@@ -599,6 +602,7 @@ export default function Swap() {
   })
 
   const activity = activeId ? getActivity(activeId) : undefined
+  const activityOwned = activity && address && activity.owner?.toLowerCase() === address.toLowerCase() ? activity : undefined
   const needsApproval = !isNonEvm && !isNativeToken(tokenIn) && (allowance.data ?? 0n) < amountIn
   const out = quote.data?.amountOut ?? 0n
   const minOut = applySlippage(out, slippageBps)
@@ -1158,18 +1162,18 @@ export default function Swap() {
             )}
           </Card>
 
-          {!isNonEvm && activity && (
+          {!isNonEvm && activityOwned && (
             <Card className="p-4">
               <div className="mb-2 flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-t1">Last swap</h3>
-                <Badge tone={activity.status === 'complete' ? 'mint' : activity.status === 'failed' ? 'red' : 'amber'}>{activity.status}</Badge>
+                <Badge tone={activityOwned.status === 'complete' ? 'mint' : activityOwned.status === 'failed' ? 'red' : 'amber'}>{activityOwned.status}</Badge>
               </div>
               <div className="space-y-1.5">
-                {activity.steps.map((s) => (
+                {activityOwned.steps.map((s) => (
                   <div key={s.key} className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="text-t2">{s.label}</span>
                     {s.hash ? (
-                      <a href={explorerTx(activity.fromChainId, s.hash)} target="_blank" rel="noopener noreferrer" className="mono text-t1 hover:text-accent">
+                      <a href={explorerTx(activityOwned.fromChainId, s.hash)} target="_blank" rel="noopener noreferrer" className="mono text-t1 hover:text-accent">
                         {s.hash.slice(0, 8)}…
                       </a>
                     ) : (

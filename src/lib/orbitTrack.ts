@@ -10,6 +10,8 @@
 import type { PublicClient } from 'viem'
 import { getActivity, listActivity, updateActivity, updateStep, finalizeFromSteps } from './activity'
 import { appendStep } from './activity'
+import { getAccount } from 'wagmi/actions'
+import { wagmiConfig } from './wallet'
 
 const running = new Map<string, number>()
 
@@ -80,7 +82,10 @@ export function startOrbitTracking(id: string, l2: PublicClient, opts?: { maxMin
 
 /** Resume every unfinished Orbit deposit when the app loads. */
 export function resumeOrbitTracking(clients: (id: number) => PublicClient | null | undefined) {
+  const owner = (getAccount(wagmiConfig).address ?? '').toLowerCase()
+  if (!owner) return
   for (const item of listActivity()) {
+    if ((item.owner ?? '').toLowerCase() !== owner) continue
     if (item.provider !== 'orbit' || item.status === 'complete') continue
     if (item.meta?.orbitExpected == null) continue
     const to = clients(item.toChainId)

@@ -12,6 +12,7 @@ import { ClaimableWithdrawals } from '../components/ClaimableWithdrawals'
 import { syncOrbitConfirmations } from '../lib/orbitWatch'
 import { Timeline } from '../components/Timeline'
 import {
+  activityForOwner,
   finalizeFromSteps,
   getActivity,
   listActivity,
@@ -185,7 +186,9 @@ function Detail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const [, force] = useState(0)
   const navigate = useNavigate()
-  const item = getActivity(id)
+  // A record belonging to another wallet (or to no connected wallet) is treated as absent.
+  const all = useActivity()
+  const item = useMemo(() => (address ? all.find((a) => a.id === id) : undefined), [all, address, id])
 
   useEffect(() => {
     const t = setInterval(() => force((v) => v + 1), 3000)
@@ -464,7 +467,8 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 }
 
 export function useActivityCount() {
-  return listActivity().length
+  const { address } = useAccount()
+  return useMemo(() => (address ? activityForOwner(address).length : 0), [address])
 }
 
 export { updateActivity }

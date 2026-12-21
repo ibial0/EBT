@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useAccount } from 'wagmi'
 import { Download, Search, Trash2 } from 'lucide-react'
 import { CHAINS, getChain, type Address } from '../config/chains'
 import { DEPRECATED_NETWORKS, NON_EVM_NETWORKS } from '../config/networks'
@@ -6,7 +7,7 @@ import { PROVIDERS } from '../config/providers'
 import { RPC } from '../lib/wallet'
 import { Badge, Button, Card, ChainLogo, CopyButton, NetworkLogo, notify, StatusDot } from '../components/ui'
 import { PageHeader } from '../components/Layout'
-import { listActivity } from '../lib/activity'
+import { activityForOwner } from '../lib/activity'
 import { useNetworkHealth, useNonEvmHealth } from '../lib/health'
 import { allowlistSummary } from '../lib/guard'
 import { capabilitiesOf } from '../lib/capabilities'
@@ -22,10 +23,11 @@ export default function Settings() {
   const [cName, setCName] = useState('')
   const [cBusy, setCBusy] = useState(false)
   const [cMsg, setCMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const records = listActivity()
+  const { address } = useAccount()
+  const records = activityForOwner(address)
 
   function exportData() {
-    const blob = new Blob([JSON.stringify(listActivity(), null, 2)], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify(records, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

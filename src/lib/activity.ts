@@ -2,7 +2,8 @@
  * Local activity store, the "transaction centre" survives refresh because it is
  * persisted in localStorage (no backend, no database, no custody).
  */
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
+import { useAccount } from 'wagmi'
 
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed' | 'skipped'
 export type ActivityKind = 'bridge' | 'swap' | 'deposit' | 'send' | 'receive'
@@ -199,16 +200,38 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb)
 }
 
+/** Records that belong to one wallet. An empty owner can never be attributed, so it is ignored. */
+export function activityForOwner(owner: string | null | undefined): ActivityItem[] {
+  const needle = (owner ?? '').toLowerCase()
+  if (!needle) return []
+  return listActivity().filter((i) => (i.owner ?? '').toLowerCase() === needle)
+}
+
+/**
+ * Activity for the wallet that is connected *right now*. Disconnecting (or switching to another
+ * wallet) must make the previous wallet's history disappear: the record stays on disk under its
+ * owner, but nothing without a matching address is shown — not the list, not the bell, not the
+ * in-flight transfers.
+ */
 export function useActivity(): ActivityItem[] {
   load()
-  return useSyncExternalStore(subscribe, () => items, () => items)
+  const { address } = useAccount()
+  const all = useSyncExternalStore(subscribe, () => items, () => items)
+  return useMemo(() => {
+    const needle = (address ?? '').toLowerCase()
+    if (!needle) return []
+    return all.filter((i) => (i.owner ?? '').toLowerCase() === needle)
+  }, [all, address])
 }
 
 export function useActivityItem(id: string | undefined): ActivityItem | undefined {
   load()
-  return useSyncExternalStore(
-    subscribe,
-    () => (id ? items.find((i) => i.id === id) : undefined),
-    () => undefined,
-  )
+  const { address } = useAccount()
+  const all = useSyncExternalStore(subscribe, () => items, () => items)
+  return useMemo(() => {
+    const needle = (address ?? '').toLowerCase()
+    if (!id || !needle) return undefined
+    const hit = all.find((i) => i.id === id)
+    return hit && (hit.owner ?? '').toLowerCase() === needle ? hit : undefined
+  }, [all, address, id])
 }

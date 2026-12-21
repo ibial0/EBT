@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAccount } from 'wagmi'
 import { AppLink } from '../components/AppLink'
 import {
   ArrowRight,
@@ -21,7 +22,7 @@ import { TOKENS, findToken } from '../config/tokens'
 import { Card, Badge, Button, ChainLogo, StatusDot, Spinner, TokenIcon } from '../components/ui'
 import { PageHeader } from '../components/Layout'
 import { useNetworkHealth, useNonEvmHealth } from '../lib/health'
-import { listActivity } from '../lib/activity'
+import { activityForOwner } from '../lib/activity'
 import { feeLabel, liquidityLabel, loadLiquidity, type PoolSnapshot } from '../lib/liquidity'
 import { buildCoverage, coverageCounts } from '../lib/coverage'
 import { fmt } from '../lib/format'
@@ -84,7 +85,8 @@ export default function Overview() {
       .sort((a, b) => a - b)
     return xs.length === 0 ? null : xs[Math.floor(xs.length / 2)]
   }, [health.data])
-  const activity = listActivity()
+  const { address } = useAccount()
+  const activity = activityForOwner(address)
 
   const stats = [
     { label: 'Active testnets', value: ACTIVE_NETWORKS.length, icon: Layers, hint: 'every chain here was probed live' },

@@ -3,6 +3,8 @@
  * activity record in sync. Runs in the tab; state is persisted so a refresh resumes it.
  */
 import { getChain } from '../config/chains'
+import { getAccount } from 'wagmi/actions'
+import { wagmiConfig } from './wallet'
 import { fetchAttestation } from './cctp'
 import { getActivity, listActivity, updateActivity, updateStep, finalizeFromSteps } from './activity'
 
@@ -68,7 +70,10 @@ export function startTracking(id: string, opts?: { maxMinutes?: number; onDone?:
 
 /** Resume tracking for every unfinished CCTP transfer (called once on app load). */
 export function resumeTracking() {
+  const owner = (getAccount(wagmiConfig).address ?? '').toLowerCase()
+  if (!owner) return
   for (const item of listActivity()) {
+    if ((item.owner ?? '').toLowerCase() !== owner) continue
     if (item.provider !== 'cctp' || item.status === 'complete') continue
     const att = item.steps.find((s) => s.key === 'attestation')
     const burn = item.steps.find((s) => s.key === 'burn')
