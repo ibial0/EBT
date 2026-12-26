@@ -1906,7 +1906,8 @@ export default function Bridge() {
 
   function closeSplit() {
     if (busy === 'split') return
-    if (splitPlan?.ok && splitPlan.parts > IMPRACTICAL_SPLIT_PARTS) {
+    // Not continuing a split returns to the auto-selected route that fits the amount.
+    if (overFastCap && alternativeIdx >= 0) {
       if (switchToAlternative()) return
     }
     setSplitOpen(false)
@@ -2776,7 +2777,7 @@ export default function Bridge() {
                 className="h-11"
                 disabled={busy === 'split'}
                 onClick={() => {
-                  if (splitImpractical && alternativeRoute) switchToAlternative()
+                  if (overFastCap && alternativeRoute) switchToAlternative()
                   else setSplitOpen(false)
                 }}
               >
