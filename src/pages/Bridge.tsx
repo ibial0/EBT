@@ -2667,9 +2667,7 @@ export default function Bridge() {
                 <p className="mt-1.5 text-[11.5px] leading-relaxed text-t2">
                   {`${splitPlan.parts} Across deposits fit in ${splitQuote.data.batchTotal} transaction${
                     splitQuote.data.batchTotal === 1 ? '' : 's'
-                  }, so you sign ${splitWalletTxs} time${
-                    splitWalletTxs === 1 ? '' : 's'
-                  } instead of ${splitPlan.parts} times. But the fast relayer only has ${fmt(
+                  }, so you sign ${splitWalletTxs === 1 ? 'once' : `${splitWalletTxs} times`} instead of ${splitPlan.parts} times. But the fast relayer only has ${fmt(
                     selectedCap?.maxDeposit ?? 0n,
                     selectedCapDecimals,
                     6,
