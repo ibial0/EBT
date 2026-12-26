@@ -116,6 +116,57 @@ export function acrossRouteAvailable(fromId: number, toId: number, assetKind: Ac
   }
 }
 
+export interface AcrossLimits {
+  minDeposit: bigint
+  maxDeposit: bigint
+  maxDepositInstant: bigint
+  recommendedDepositInstant: bigint
+}
+
+const limitsCache = new Map<string, { at: number; limits: AcrossLimits }>()
+
+/** Live per-route relayer liquidity limits. Cached briefly: the testnet relayer refills often. */
+export async function fetchAcrossLimits(params: {
+  fromId: number
+  toId: number
+  inputToken: Address
+  outputToken: Address
+}): Promise<AcrossLimits> {
+  const key = `${params.fromId}->${params.toId}:${params.inputToken.toLowerCase()}:${params.outputToken.toLowerCase()}`
+  const hit = limitsCache.get(key)
+  if (hit && Date.now() - hit.at < 12_000) return hit.limits
+
+  const url = `${ACROSS_API}/api/limits?inputToken=${params.inputToken}&outputToken=${params.outputToken}&originChainId=${params.fromId}&destinationChainId=${params.toId}`
+  const res = await fetch(url, { headers: { accept: 'application/json' } })
+  if (!res.ok) throw new AcrossQuoteError(`Across limits API returned ${res.status}`)
+  const body = (await res.json().catch(() => ({}))) as {
+    code?: string
+    message?: string
+    minDeposit?: string
+    maxDeposit?: string
+    maxDepositInstant?: string
+    recommendedDepositInstant?: string
+  }
+  if (body.code || !body.maxDeposit) {
+    throw new AcrossQuoteError(body.message || 'Across did not report liquidity limits for this route.')
+  }
+  const limits: AcrossLimits = {
+    minDeposit: BigInt(body.minDeposit ?? '0'),
+    maxDeposit: BigInt(body.maxDeposit),
+    maxDepositInstant: BigInt(body.maxDepositInstant ?? body.maxDeposit),
+    recommendedDepositInstant: BigInt(body.recommendedDepositInstant ?? body.maxDepositInstant ?? body.maxDeposit),
+  }
+  limitsCache.set(key, { at: Date.now(), limits })
+  return limits
+}
+
+/** The per-transaction amount the fast relayer will fill immediately. */
+export function acrossChunkCap(limits: AcrossLimits): bigint {
+  if (limits.recommendedDepositInstant > 0n) return limits.recommendedDepositInstant
+  if (limits.maxDepositInstant > 0n) return limits.maxDepositInstant
+  return limits.maxDeposit
+}
+
 export interface AcrossQuote {
   spokePool: Address
   inputAmount: bigint

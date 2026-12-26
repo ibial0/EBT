@@ -27,7 +27,7 @@ import {
   sequenceFromLogs,
   wormholeBridgeFor,
 } from '../lib/wormholeBridge'
-import { Card, Button, Badge, Row, notify, ChainLogo, NetworkLogo, TokenIcon, Spinner } from '../components/ui'
+import { Card, Button, Badge, Row, notify, ChainLogo, NetworkLogo, TokenIcon, Spinner, Modal } from '../components/ui'
 import {
   NON_EVM_BRIDGE_ENDPOINTS,
   quoteNonEvmCctp,
@@ -44,7 +44,7 @@ import { quoteBest, applySlippage, erc20Abi } from '../lib/uniswap'
 import { quoteBestV2, executeV2Swap } from '../lib/dexV2'
 import { executeCctpBridge, executeOpDeposit, executeOrbitDeposit } from '../lib/bridgeExec'
 import { executeSwap } from '../lib/swapExec'
-import { ACROSS_ETH_CHAINS, ACROSS_WETH, fetchAcrossFee, executeAcrossBridge } from '../lib/across'
+import { ACROSS_ETH_CHAINS, ACROSS_WETH, fetchAcrossFee, fetchAcrossLimits, acrossChunkCap, executeAcrossBridge, type AcrossLimits } from '../lib/across'
 import { startTracking } from '../lib/tracker'
 import { startDepositTracking } from '../lib/depositTrack'
 import { startOrbitTracking } from '../lib/orbitTrack'
@@ -56,6 +56,7 @@ import { decodeTxError } from '../lib/errors'
 import { ensureWalletChain, wagmiConfig } from '../lib/wallet'
 import { findRoutes, nativeSymbolOf, noRouteReason, reachableDestTokens, usableSourceTokens, type RouteCandidate, type RouteLeg } from '../lib/routes'
 import { TokenPicker, syntheticChainForNetwork, type PickerGroup } from '../components/TokenPicker'
+import { pickAutoRoute, planSplit, splitEtaMs, MAX_SPLIT_TXS } from '../lib/bridgeLiquidity'
 
 const NATIVE = '0x0000000000000000000000000000000000000000'
 
@@ -250,7 +251,7 @@ function routeHint(legs: RouteLeg[]): string {
     case 'cctp':
       return 'Burn, attest, then mint'
     case 'portal':
-      return 'Canonical deposit, ~15 min'
+      return 'Canonical deposit, ~3–15 min'
     case 'arbitrum':
       return 'Retryable ticket, a few minutes'
     case 'lifi':
@@ -260,6 +261,14 @@ function routeHint(legs: RouteLeg[]): string {
     default:
       return legs.some((l) => l.kind === 'swap') ? 'Includes a swap' : ''
   }
+}
+
+function waitLabel(ms: number) {
+  const total = Math.max(0, Math.round(ms / 1000))
+  if (total < 60) return `${total}s`
+  const m = Math.floor(total / 60)
+  const sec = total % 60
+  return sec ? `${m}m ${sec}s` : `${m}m`
 }
 
 function RoutePath({
@@ -366,7 +375,7 @@ function RoutePath({
               <div
                 role="listbox"
                 aria-label="Bridge routes"
-                className="absolute left-1/2 top-full z-40 mt-2 max-h-[218px] w-[236px] -translate-x-1/2 overflow-y-auto rounded-lg border border-line-strong bg-ink-800 p-1 shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
+                className="absolute left-1/2 top-full z-40 mt-2 max-h-[240px] w-[292px] -translate-x-1/2 overflow-y-auto rounded-lg border border-line-strong bg-ink-800 p-1 shadow-[0_16px_40px_rgba(0,0,0,0.55)]"
               >
                 {choices.map((c, i) => {
                   const active = (choiceIndex ?? 0) === i
@@ -386,7 +395,7 @@ function RoutePath({
                     >
                       <span className="min-w-0">
                         <span className="block truncate text-[11.5px] font-medium">{c.label}</span>
-                        {c.hint && <span className="mt-0.5 block truncate text-[10px] text-t3">{c.hint}</span>}
+                        {c.hint && <span className="mt-0.5 block whitespace-normal text-[10px] leading-4 text-t3">{c.hint}</span>}
                       </span>
                       {active && <Check size={12} className="mt-0.5 shrink-0 text-accent" />}
                     </button>
@@ -604,6 +613,11 @@ export default function Bridge() {
   }
   const [pick, setPick] = useState<'from' | 'to' | 'source' | 'dest' | null>(null)
   const [routeIdx, setRouteIdx] = useState(0)
+  const [manualProvider, setManualProvider] = useState<string | null>(null)
+  const [splitOpen, setSplitOpen] = useState(false)
+  const [splitProgress, setSplitProgress] = useState<{ done: number; total: number } | null>(null)
+  const [splitError, setSplitError] = useState<string | null>(null)
+  const [splitDone, setSplitDone] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   const [activeId, setActiveId] = useState<string | undefined>()
   // A transfer's progress belongs to the wallet that started it: switching or disconnecting hides it.
@@ -768,16 +782,41 @@ export default function Bridge() {
     })
   }, [isNonEvmBridge, fromId, toId, source, dest])
   const pairKey = `${fromId}:${source?.address ?? ''}>${toId}:${dest?.address ?? ''}`
-  // Default to the fastest portal; a manual pick survives page switches, a reload clears it.
+  // A manual pick survives page switches, a reload clears it. Without one, the effect further down
+  // chooses the fastest route whose live liquidity limit actually covers the amount.
   useEffect(() => {
     if (!routes.length) return
-    const manual = lastSelection.bridgeRoute()
-    const manualIdx = manual && manual.pair === pairKey ? routes.findIndex((r) => routeProvider(r) === manual.provider) : -1
-    let best = 0
-    for (let i = 1; i < routes.length; i++) if (routeSpeed(routes[i]) < routeSpeed(routes[best])) best = i
-    setRouteIdx(manualIdx >= 0 ? manualIdx : best)
-  }, [pairKey, routes])
+    const saved = lastSelection.bridgeRoute()
+    setManualProvider(saved && saved.pair === pairKey ? saved.provider : null)
+  }, [pairKey, routes.length])
   const route: RouteCandidate | null = routes[routeIdx] ?? routes[0] ?? null
+
+  // Live Across relayer limits for every route in the list (null for portals with no such cap).
+  const routeCapsQuery = useQuery({
+    queryKey: ['bridge-route-caps', pairKey, routes.map((r) => r.id).join('|')],
+    queryFn: async (): Promise<Array<AcrossLimits | null>> =>
+      Promise.all(
+        routes.map(async (r) => {
+          const leg = r.legs.find((l) => l.kind === 'across')
+          if (!leg || leg.kind !== 'across') return null
+          try {
+            return await fetchAcrossLimits({
+              fromId: leg.from,
+              toId: leg.to,
+              inputToken: leg.inToken,
+              outputToken: leg.outToken,
+            })
+          } catch {
+            return null
+          }
+        }),
+      ),
+    enabled: routes.length > 0 && !isNonEvmBridge,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+    retry: 0,
+  })
+  const routeCaps = routeCapsQuery.data
   const hasCctpLeg = route
     ? route.legs.some((l) => l.kind === 'cctp')
     : Boolean((fromExtra?.endpoint?.cctpDomain ?? from?.cctpDomain) != null && (toExtra?.endpoint?.cctpDomain ?? to?.cctpDomain) != null)
@@ -993,6 +1032,117 @@ export default function Bridge() {
     staleTime: 10_000,
     retry: 0,
   })
+
+  // Auto-select: fastest route whose live cap covers the entered amount. A manual pick wins
+  // unless the pair changes (and can deliberately select a capped fast route to use split).
+  useEffect(() => {
+    if (!routes.length) return
+    if (manualProvider) {
+      const idx = routes.findIndex((r) => routeProvider(r) === manualProvider)
+      if (idx >= 0) {
+        if (idx !== routeIdx) setRouteIdx(idx)
+        return
+      }
+    }
+    const idx = pickAutoRoute(
+      routes.map((r, i) => ({
+        speed: routeSpeed(r),
+        capMax: routeCaps?.[i]?.maxDeposit ?? null,
+      })),
+      amountIn,
+    )
+    if (idx >= 0 && idx !== routeIdx) setRouteIdx(idx)
+  }, [routes, routeCaps, amountIn, manualProvider, routeIdx])
+
+  const activeRouteIdx = routes[routeIdx] ? routeIdx : 0
+  const selectedAcrossLeg = route?.legs.find((l) => l.kind === 'across')
+  const selectedCap =
+    selectedAcrossLeg?.kind === 'across' ? routeCaps?.[activeRouteIdx] ?? null : null
+  const selectedCapDecimals =
+    selectedAcrossLeg?.kind === 'across'
+      ? selectedAcrossLeg.isNative
+        ? 18
+        : symbolOn(selectedAcrossLeg.from, selectedAcrossLeg.inToken).decimals
+      : source?.decimals ?? 18
+  const selectedCapSymbol =
+    selectedAcrossLeg?.kind === 'across'
+      ? selectedAcrossLeg.isNative
+        ? nativeSymbolOf(selectedAcrossLeg.from)
+        : symbolOn(selectedAcrossLeg.from, selectedAcrossLeg.inToken).symbol
+      : source?.symbol ?? ''
+  const selectedChunkCap = selectedCap ? acrossChunkCap(selectedCap) : 0n
+  const overFastCap = Boolean(selectedCap && amountIn > selectedCap.maxDeposit)
+  const splitPlan =
+    overFastCap && selectedCap && selectedChunkCap > 0n
+      ? planSplit(amountIn, selectedChunkCap, selectedCap.minDeposit, MAX_SPLIT_TXS)
+      : null
+  const canSplit = Boolean(
+    splitPlan?.ok && route && route.legs.length === 1 && selectedAcrossLeg?.kind === 'across',
+  )
+
+  const splitQuote = useQuery({
+    queryKey: [
+      'bridge-split-quote',
+      route?.id,
+      amountIn.toString(),
+      selectedChunkCap.toString(),
+      canSplit ? splitPlan?.parts ?? 0 : 0,
+      effectiveRecipient,
+    ],
+    queryFn: async () => {
+      if (!selectedAcrossLeg || selectedAcrossLeg.kind !== 'across' || !splitPlan?.ok) return null
+      const inTok = symbolOn(selectedAcrossLeg.from, selectedAcrossLeg.inToken)
+      const sym = selectedAcrossLeg.isNative ? nativeSymbolOf(selectedAcrossLeg.from) : inTok.symbol
+      const quotes = await Promise.all(
+        splitPlan.chunks.map((chunk) =>
+          fetchAcrossFee({
+            fromId: selectedAcrossLeg.from,
+            toId: selectedAcrossLeg.to,
+            inputToken: selectedAcrossLeg.inToken,
+            outputToken: selectedAcrossLeg.outToken,
+            amount: chunk,
+            decimals: inTok.decimals,
+            symbol: sym,
+          }),
+        ),
+      )
+      return {
+        parts: splitPlan.parts,
+        chunks: splitPlan.chunks,
+        items: quotes.map((q) => ({ out: q.outputAmount, fee: q.totalFee })),
+        totalOut: quotes.reduce((a, q) => a + q.outputAmount, 0n),
+        totalFee: quotes.reduce((a, q) => a + q.totalFee, 0n),
+        fillSec: Math.max(10, ...quotes.map((q) => q.estimatedFillTimeSec)),
+      }
+    },
+    enabled: Boolean(canSplit && amountIn > 0n),
+    staleTime: 8000,
+    retry: 0,
+  })
+  let alternativeIdx = -1
+  for (let i = 0; i < routes.length; i++) {
+    if (i === activeRouteIdx) continue
+    const cap = routeCaps?.[i]?.maxDeposit
+    if (cap && amountIn > cap) continue
+    if (alternativeIdx < 0 || routeSpeed(routes[i]) < routeSpeed(routes[alternativeIdx])) alternativeIdx = i
+  }
+  // A new amount or pair starts a fresh split; a partial split can be resumed until then.
+  useEffect(() => {
+    setSplitDone(0)
+    setSplitError(null)
+  }, [amountIn, fromId, toId, sourceId, destId])
+  useEffect(() => {
+    if (!overFastCap) setSplitOpen(false)
+  }, [overFastCap])
+  const splitReady = Boolean(canSplit && splitQuote.data && !splitQuote.isError)
+  const splitEta = splitQuote.data ? splitEtaMs(splitQuote.data.parts, splitQuote.data.fillSec) : 0
+  const splitRemainingParts = splitPlan?.ok ? Math.max(0, splitPlan.parts - splitDone) : 0
+  const splitRemaining = splitQuote.data ? splitQuote.data.items.slice(splitDone) : []
+  const splitRemainingOut = splitRemaining.reduce((a, x) => a + x.out, 0n)
+  const splitRemainingFee = splitRemaining.reduce((a, x) => a + x.fee, 0n)
+  const splitRemainingEta = splitQuote.data ? splitEtaMs(splitRemainingParts, splitQuote.data.fillSec) : 0
+  // A failed single quote returns 0: show the split total instead of a false zero when over the cap.
+  const displayOut: bigint | null = overFastCap ? splitQuote.data?.totalOut ?? null : estimate.data?.amountOut ?? null
 
   /** Unified allowlisted chains (EVM + all non-EVM networks) in one all-chains picker */
   const allGroups = useMemo<PickerGroup[]>(() => {
@@ -1489,6 +1639,121 @@ export default function Bridge() {
     }
   }
 
+  /** Fast split: several bounded Across deposits instead of one over-cap deposit. */
+  async function runSplit() {
+    if (!address || !from || !to || !source || !dest || !route || !splitPlan?.ok || !splitQuote.data) return
+    const leg = route.legs[0]
+    if (route.legs.length !== 1 || leg.kind !== 'across') return
+    if (!/^0x[0-9a-fA-F]{40}$/.test(effectiveRecipient)) return notify('Recipient is not a valid EVM address.', 'error')
+    if (amountIn <= 0n) return notify('Enter an amount.', 'error')
+    if (insufficient) return notify(`Not enough ${source.symbol} on ${from.short}.`, 'error')
+
+    setSplitError(null)
+    setBusy('split')
+    setSplitProgress({ done: 0, total: splitPlan.parts })
+    const parts = splitPlan.parts
+    const chunks = splitPlan.chunks
+    const fillSec = splitQuote.data.fillSec
+    const groupId = `split-${Date.now()}`
+    let sent = 0
+    try {
+      await ensureChain(fromId)
+      const client = getPublicClient(wagmiConfig, { chainId: fromId as never })
+      if (!client) throw new Error('No RPC for the source chain.')
+      const wallet = await getWalletClient(wagmiConfig, { chainId: fromId as never })
+      const sender = walletSender(wallet)
+      const inTok = symbolOn(leg.from, leg.inToken)
+      const sym = leg.isNative ? nativeSymbolOf(leg.from) : inTok.symbol
+
+      for (let i = splitDone; i < chunks.length; i++) {
+        setSplitProgress({ done: i, total: parts })
+        const res = await executeAcrossBridge({
+          fromChainId: leg.from,
+          toChainId: leg.to,
+          inputToken: leg.inToken,
+          outputToken: leg.outToken,
+          amount: chunks[i],
+          isNative: leg.isNative,
+          decimals: inTok.decimals,
+          symbol: sym,
+          depositor: address as Address,
+          recipient: effectiveRecipient as Address,
+          wallet: sender,
+          client,
+          onStep: () => {},
+        })
+        sent++
+        setSplitDone(i + 1)
+        // The record is written only after the deposit has a real hash: a dismissed signature
+        // cannot leave a phantom pending bridge behind.
+        const item = addActivity({
+          kind: 'bridge',
+          provider: 'across',
+          fromChainId: leg.from,
+          toChainId: leg.to,
+          owner: address,
+          tokenIn: { symbol: source.symbol, address: source.address, decimals: source.decimals },
+          tokenOut: { symbol: dest.symbol, address: dest.address, decimals: dest.decimals },
+          amountIn: fmt(chunks[i], inTok.decimals, 6),
+          amountOut: fmt(res.outputAmount, dest.decimals, 6),
+          status: 'pending',
+          meta: {
+            routeType: 'direct',
+            routeLabel: `Across v3 split ${i + 1}/${parts}`,
+            txCount: 1,
+            recipient: effectiveRecipient,
+            etaMs: 20000,
+            splitIndex: i + 1,
+            splitTotal: parts,
+            splitGroup: groupId,
+          },
+          steps: [
+            {
+              key: 'leg0',
+              label: `Across split ${i + 1}/${parts}: ${fromShort} → ${toShort}`,
+              status: 'done',
+              chainId: leg.from,
+              hash: res.depositHash,
+            },
+            {
+              key: 'arrive0',
+              label: `Relayer fill ${i + 1}/${parts} on ${toShort}`,
+              status: 'active',
+              chainId: leg.to,
+              note: 'Waiting for Across relayer to fill the intent.',
+            },
+          ],
+        })
+        startAcrossTracking(item.id, {
+          onDone: (st) =>
+            notify(
+              st === 'complete'
+                ? `Split bridge ${i + 1}/${parts} filled on ${toShort}.`
+                : `Split bridge ${i + 1}/${parts} expired before fill.`,
+              st === 'complete' ? 'success' : 'error',
+            ),
+        })
+        setSplitProgress({ done: i + 1, total: parts })
+      }
+
+      sourceBalance.refetch()
+      notify(`${sent} Across bridges submitted. Each fills in about ${Math.max(10, fillSec)}–30 seconds.`, 'success')
+      setAmount('')
+      setSplitDone(0)
+      setSplitError(null)
+      setSplitOpen(false)
+    } catch (e) {
+      const d = decodeTxError(e, chainId)
+      const msg = splitDone > 0 ? `Stopped after ${splitDone} of ${parts} bridges: ${d.title}. ${d.detail}` : `${d.title}: ${d.detail}`
+      setSplitError(msg)
+      notify(msg, 'error')
+      sourceBalance.refetch()
+    } finally {
+      setBusy(null)
+      setSplitProgress(null)
+    }
+  }
+
   const hasRoute = Boolean(route) && Boolean(dest)
   /** Robinhood-like Orbit chains settle on their parent: value leaves by withdrawal, not a bridge. */
   const isCanonicalWithdraw = orbitBridgeFor(fromId)?.parentChainId === toId && Boolean(orbitBridgeFor(fromId)?.outbox)
@@ -1630,11 +1895,13 @@ export default function Bridge() {
                     ) : (
                       <span className="text-t3">0.0</span>
                     )
-                  ) : estimate.data && dest ? (
-                    fmt(estimate.data.amountOut, dest.decimals, 6)
+                  ) : dest && displayOut != null ? (
+                    fmt(displayOut, dest.decimals, 6)
                   ) : isCanonicalWithdraw && amountIn > 0n ? (
                     // the withdrawal returns the same asset 1:1 (gas is paid on the source chain)
                     fmt(amountIn, 18, 6)
+                  ) : overFastCap ? (
+                    <span className="text-t3">—</span>
                   ) : (
                     <span className="text-t3">0.0</span>
                   )}
@@ -1763,15 +2030,26 @@ export default function Bridge() {
                 source={source}
                 dest={dest}
                 legs={route.legs}
-                choices={routes.map((r, idx) => ({
-                  label: routeShortName(r.legs, idx),
-                  hint: routeHint(r.legs),
-                }))}
+                choices={routes.map((r, idx) => {
+                  const leg = r.legs.find((l) => l.kind === 'across')
+                  const cap = leg?.kind === 'across' ? routeCaps?.[idx] ?? null : null
+                  const base = routeHint(r.legs)
+                  if (!cap || leg?.kind !== 'across') return { label: routeShortName(r.legs, idx), hint: base }
+                  const dec = leg.isNative ? 18 : symbolOn(leg.from, leg.inToken).decimals
+                  const over = amountIn > cap.maxDeposit
+                  return {
+                    label: routeShortName(r.legs, idx),
+                    hint: `${base} · max ${fmt(cap.maxDeposit, dec, 6)}${over ? ' · over limit' : ''}`,
+                  }
+                })}
                 choiceIndex={routes[routeIdx] ? routeIdx : 0}
                 onChoose={(i) => {
                   setRouteIdx(i)
                   const picked = routes[i]
-                  if (picked) lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
+                  if (picked) {
+                    setManualProvider(routeProvider(picked))
+                    lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
+                  }
                 }}
               />
             </div>
@@ -1927,20 +2205,39 @@ export default function Bridge() {
                     ? true
                     : isCanonicalWithdraw
                       ? !address || amountIn <= 0n || insufficient
-                      : !hasRoute || amountIn <= 0n || insufficient || Boolean(estimate.data?.failed)
+                      : !hasRoute || amountIn <= 0n || insufficient ||
+                        (overFastCap ? !splitReady : Boolean(estimate.data?.failed))
                 }
-                loading={busy === 'start'}
-                onClick={isCanonicalWithdraw ? () => void runWithdraw() : run}
+                loading={busy === 'start' || busy === 'split'}
+                onClick={
+                  isCanonicalWithdraw
+                    ? () => void runWithdraw()
+                    : overFastCap
+                      ? () => setSplitOpen(true)
+                      : run
+                }
               >
                 {depositNeedsGasToken ? (
                   `Deposit needs ${to?.viem.nativeCurrency.symbol ?? 'its gas token'}`
                 ) : route ? (
-                  <span className="flex items-center gap-1.5">
-                    {`Bridge ${source?.symbol ?? ''}`}
-                    {source && dest && source.symbol !== dest.symbol && (
-                      <span className="text-[13px] font-medium opacity-70">+ swap</span>
-                    )}
-                  </span>
+                  overFastCap ? (
+                    <span className="flex items-center gap-1.5">
+                      {splitReady
+                        ? splitDone > 0 && splitPlan
+                          ? `Continue split · ${Math.max(0, splitPlan.parts - splitDone)} left`
+                          : `Split into ${splitPlan?.parts} bridges`
+                        : canSplit
+                          ? 'Checking split…'
+                          : 'Amount above fast limit'}
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-1.5">
+                      {`Bridge ${source?.symbol ?? ''}`}
+                      {source && dest && source.symbol !== dest.symbol && (
+                        <span className="text-[13px] font-medium opacity-70">+ swap</span>
+                      )}
+                    </span>
+                  )
                 ) : isCanonicalWithdraw ? (
                   <span className="flex items-center gap-1.5">{`Bridge ${source?.symbol ?? ''}`}</span>
                 ) : (
@@ -2011,7 +2308,7 @@ export default function Bridge() {
                 <Row label="Source asset" value={source?.symbol ?? '-'} />
                 <Row label="Destination asset" value={dest?.symbol ?? '-'} />
                 <Row label="Wallet signatures" value={String(route.txCount)} />
-                <Row label="You receive" value={estimate.data && dest ? `${fmt(estimate.data.amountOut, dest.decimals, 6)} ${dest.symbol}` : isCanonicalWithdraw && amountIn > 0n ? `${fmt(amountIn, 18, 6)} ${dest?.symbol ?? 'ETH'}` : '—'} />
+                <Row label="You receive" value={displayOut != null && dest ? `${fmt(displayOut, dest.decimals, 6)} ${dest.symbol}` : isCanonicalWithdraw && amountIn > 0n ? `${fmt(amountIn, 18, 6)} ${dest?.symbol ?? 'ETH'}` : '—'} />
                 {hasCcipLeg && estimate.data && 'ccipFee' in estimate.data && estimate.data.ccipFee != null && (
                   <Row label="CCIP fee" value={`${fmt(estimate.data.ccipFee as bigint, 18, 6)} ${nativeSymbolOf(fromId)}`} />
                 )}
@@ -2027,7 +2324,7 @@ export default function Bridge() {
                       : route.legs.some((l) => l.kind === 'across')
                         ? '≈10–30s (Across relayer)'
                         : route.legs.some((l) => l.kind === 'portal')
-                          ? '≈1–3 min per deposit'
+                          ? '≈3–15 min per deposit'
                           : route.legs.some((l) => l.kind === 'cctp')
                             ? fast
                               ? '~15s–2 min attest + dest tx'
@@ -2043,7 +2340,90 @@ export default function Bridge() {
                                   : 'a few seconds per swap'
                   }
                 />
-                {estimate.data?.failed && <p className="mt-2 text-[11px] text-neg">{estimate.data.failed}</p>}
+                {selectedCap && selectedAcrossLeg?.kind === 'across' && (
+                  <Row
+                    label="Max per fast bridge"
+                    value={`${fmt(selectedCap.maxDeposit, selectedCapDecimals, 6)} ${selectedCapSymbol}`}
+                  />
+                )}
+                {overFastCap && (
+                  <div
+                    className={`mt-3 rounded-lg border px-3 py-2.5 ${
+                      canSplit ? 'border-accent/35 bg-accent/8' : 'border-warn/35 bg-warn/8'
+                    }`}
+                  >
+                    {canSplit ? (
+                      <>
+                        <div className="text-[12px] font-medium text-t1">
+                          Fast split · {splitPlan?.parts} bridges
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-t2">
+                          {`${amount} ${source?.symbol ?? ''} is above the fast relayer limit of ${fmt(
+                            selectedCap?.maxDeposit ?? 0n,
+                            selectedCapDecimals,
+                            6,
+                          )} ${selectedCapSymbol}. It will be sent as ${splitPlan?.parts} separate Across bridges of ${fmt(
+                            splitQuote.data?.chunks[0] ?? selectedChunkCap,
+                            selectedCapDecimals,
+                            6,
+                          )} ${selectedCapSymbol} each. You sign ${splitPlan?.parts} transactions.`}
+                        </p>
+                        {splitQuote.data ? (
+                          <div className="mt-1 text-[11px] leading-relaxed text-t2">
+                            {`Total fee ${fmt(splitQuote.data.totalFee, selectedCapDecimals, 6)} ${selectedCapSymbol} · You receive ${fmt(
+                              splitQuote.data.totalOut,
+                              dest?.decimals ?? 18,
+                              6,
+                            )} ${dest?.symbol ?? ''} · about ${waitLabel(splitEta)}`}
+                          </div>
+                        ) : splitQuote.isError ? (
+                          <p className="mt-1 text-[11px] text-neg">
+                            {splitQuote.error instanceof Error
+                              ? splitQuote.error.message
+                              : 'The split could not be quoted right now.'}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-t3">Checking fees for the split…</p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-[12px] font-medium text-warn">Above the fast-route limit</div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-t2">
+                          {splitPlan?.reason === 'too_many_parts'
+                            ? `${amount} ${source?.symbol ?? ''} would need ${splitPlan.parts} signatures at ${fmt(
+                                selectedChunkCap,
+                                selectedCapDecimals,
+                                6,
+                              )} ${selectedCapSymbol} per bridge. That is not practical; ${
+                                alternativeIdx >= 0 ? 'use a slower route with full liquidity.' : 'reduce the amount; no other route covers this pair.'
+                              }`
+                            : `The fast route accepts at most ${fmt(
+                                selectedCap?.maxDeposit ?? 0n,
+                                selectedCapDecimals,
+                                6,
+                              )} ${selectedCapSymbol} right now. Pick another route or reduce the amount.`}
+                        </p>
+                        {alternativeIdx >= 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const picked = routes[alternativeIdx]
+                              if (!picked) return
+                              setManualProvider(routeProvider(picked))
+                              setRouteIdx(alternativeIdx)
+                              lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
+                            }}
+                            className="mt-2 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-[11px] font-medium text-accent transition-colors hover:bg-accent/15"
+                          >
+                            {`Use ${routeShortName(routes[alternativeIdx].legs, alternativeIdx)} instead`}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {estimate.data?.failed && !overFastCap && <p className="mt-2 text-[11px] text-neg">{estimate.data.failed}</p>}
                 {estimate.isError && (
                   <p className="mt-2 text-[11px] text-neg">
                     {estimate.error instanceof Error
@@ -2187,6 +2567,109 @@ export default function Bridge() {
           setDestId(keyOf(c.id, t.address))
         }}
       />
+
+      <Modal
+        open={splitOpen && Boolean(splitPlan?.ok && splitQuote.data)}
+        onClose={() => {
+          if (busy !== 'split') setSplitOpen(false)
+        }}
+        title={splitDone > 0 ? `Continue split · ${splitRemainingParts} left` : `Split into ${splitPlan?.parts ?? 0} bridges?`}
+        width="max-w-[440px]"
+      >
+        {splitPlan?.ok && splitQuote.data && (
+          <div className="space-y-4 px-5 py-5">
+            <div className="flex items-start gap-2.5 rounded-lg border border-accent/30 bg-accent/8 px-3 py-3">
+              <Info size={15} className="mt-0.5 shrink-0 text-accent" />
+              <p className="text-[12px] leading-relaxed text-t2">
+                {`The fast Across relayer currently accepts ${fmt(
+                  selectedCap?.maxDeposit ?? 0n,
+                  selectedCapDecimals,
+                  6,
+                )} ${selectedCapSymbol} per bridge. Your ${amount} ${source?.symbol ?? ''} will be sent as ${splitPlan.parts} separate Across bridges so it can stay fast.`}
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-lg border border-line bg-ink-850 px-3 py-3 text-[12px]">
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">Per bridge</span>
+                <span className="mono text-t1">
+                  {fmt(splitQuote.data.chunks[0] ?? 0n, selectedCapDecimals, 6)} {selectedCapSymbol}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">Wallet signatures</span>
+                <span className="mono text-t1">
+                  {splitDone > 0
+                    ? `${splitRemainingParts} remaining of ${splitPlan.parts}`
+                    : `${splitPlan.parts} separate transactions`}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">Total fee</span>
+                <span className="mono text-t1">
+                  {fmt(splitDone > 0 ? splitRemainingFee : splitQuote.data.totalFee, selectedCapDecimals, 6)}{' '}
+                  {selectedCapSymbol}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">You receive</span>
+                <span className="mono text-t1">
+                  {fmt(splitDone > 0 ? splitRemainingOut : splitQuote.data.totalOut, dest?.decimals ?? 18, 6)}{' '}
+                  {dest?.symbol ?? ''}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">Estimated total time</span>
+                <span className="mono text-t1">
+                  about {waitLabel(splitDone > 0 ? splitRemainingEta : splitEta)}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed text-t3">
+              {`Across fills each bridge independently. Each one needs its own signature in your wallet; if you cancel one, the remaining bridges are not sent. ${splitPlan.parts > 1 ? `Allow about ${waitLabel(splitDone > 0 ? splitRemainingEta : splitEta)} for ${splitDone > 0 ? 'the remaining bridges' : `all ${splitPlan.parts}`} to complete.` : ''}`}
+            </p>
+
+            {(splitProgress || splitError) && (
+              <div
+                className={`rounded-lg border px-3 py-2.5 text-[11.5px] leading-relaxed ${
+                  splitError ? 'border-neg/30 bg-neg/8 text-neg' : 'border-accent/30 bg-accent/8 text-t2'
+                }`}
+              >
+                {splitError ??
+                  `Signing bridge ${(splitProgress?.done ?? 0) + 1} of ${splitProgress?.total ?? splitPlan.parts}…`}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <Button
+                full
+                variant="secondary"
+                className="h-11"
+                disabled={busy === 'split'}
+                onClick={() => setSplitOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                full
+                variant="primary"
+                className="h-11"
+                loading={busy === 'split'}
+                onClick={() => void runSplit()}
+              >
+                {busy === 'split'
+                  ? 'Signing…'
+                  : splitDone > 0
+                    ? `Sign ${Math.max(1, splitPlan.parts - splitDone)} remaining`
+                    : splitError
+                      ? `Retry ${splitPlan.parts} bridges`
+                      : `Sign ${splitPlan.parts} bridges`}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

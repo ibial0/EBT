@@ -1,7 +1,7 @@
 {
   "name": "ebt",
   "private": true,
-  "version": "0.64.2",
+  "version": "0.65.0",
   "type": "module",
   "description": "EBT \u2014 unified multi-chain TESTNET bridge & swap platform",
   "scripts": {
@@ -22,6 +22,7 @@
     "test:ccip": "esbuild scripts/ccip-check.ts --bundle --platform=node --format=esm --outfile=scripts/ccip-check.mjs --log-level=error --external:@x402/* && node scripts/ccip-check.mjs",
     "audit:ccip": "esbuild scripts/ccip-audit.ts --bundle --platform=node --format=esm --outfile=scripts/.ccip-audit.mjs --log-level=error --external:@x402/* && node scripts/.ccip-audit.mjs",
     "test:inflows": "esbuild scripts/inflows-check.ts --bundle --platform=node --format=esm --outfile=scripts/inflows-check.mjs --log-level=error && node scripts/inflows-check.mjs",
+    "test:liquidity": "esbuild scripts/bridge-liquidity-check.ts --bundle --platform=node --format=esm --outfile=scripts/bridge-liquidity-check.mjs --log-level=error && node scripts/bridge-liquidity-check.mjs",
     "test:chart": "esbuild scripts/chart-check.ts --bundle --platform=node --format=esm --outfile=scripts/chart-check.mjs --log-level=error && node scripts/chart-check.mjs"
   },
   "dependencies": {
