@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { AppLink } from '../components/AppLink'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowDownUp, Check, ChevronDown, Info, Plus, Route as RouteIcon, UserRoundPlus, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowDownUp, Check, ChevronDown, Info, Loader2, Plus, Route as RouteIcon, UserRoundPlus, Wallet, X } from 'lucide-react'
 import { encodeFunctionData, formatUnits } from 'viem'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import { getPublicClient, getWalletClient } from 'wagmi/actions'
@@ -1818,6 +1818,7 @@ export default function Bridge() {
           recipient: effectiveRecipient,
           etaMs: 60000,
           acrossBatch: true,
+          animating: true,
           baseline: baseline.toString(),
           expectedOut: batchOutput.toString(),
           batchDeposits: batchChunks.length,
@@ -2844,10 +2845,14 @@ function ActiveTransfers() {
         address &&
         i.owner?.toLowerCase() === address.toLowerCase() &&
         i.kind !== 'swap' &&
-        i.status === 'pending',
+        (i.status === 'pending' ||
+          (i.provider === 'across' &&
+            i.meta?.acrossBatch === true &&
+            i.status === 'complete' &&
+            i.meta?.animating === true)),
     )
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 6)
+    .slice(0, 24)
   if (!address || active.length === 0) return null
   return (
     <div className="space-y-3">
@@ -2961,33 +2966,15 @@ function TransferCard({ item }: { item: ActivityItem }) {
             </span>
             <span className="mono text-t3">{`${ticks.length} deposits · 1 tx`}</span>
           </div>
-          <div
-            className="grid gap-1.5"
-            style={{ gridTemplateColumns: 'repeat(auto-fill, 18px)' }}
-            aria-label={`${filledTicks} of ${ticks.length} deposits filled`}
-          >
-            {ticks.map((c, i) => (
-              <span
-                key={i}
-                title={c === '1' ? `Deposit ${i + 1}: filled` : c === '2' ? `Deposit ${i + 1}: failed` : `Deposit ${i + 1}: waiting`}
-                className={`grid size-[18px] place-items-center rounded-full border transition-colors duration-300 ${
-                  c === '1'
-                    ? 'tick-pop border-pos/60 bg-pos/15 text-pos'
-                    : c === '2'
-                      ? 'tick-fail border-neg/60 bg-neg/15 text-neg'
-                      : 'border-line-strong bg-ink-850 text-transparent'
-                }`}
-              >
-                {c === '1' ? (
-                  <Check size={10} strokeWidth={3} />
-                ) : c === '2' ? (
-                  <X size={9} strokeWidth={3} />
-                ) : (
-                  <span className="size-1 rounded-full bg-line-strong" />
-                )}
-              </span>
-            ))}
-          </div>
+          <SplitTicker
+            tickState={tickState}
+            total={ticks.length}
+            onDone={() => {
+              if (item.meta?.animating) {
+                updateActivity(item.id, { meta: { ...item.meta, animating: false } })
+              }
+            }}
+          />
         </div>
       ) : (
         <div className="border-t border-line px-4 py-2.5">
@@ -3006,5 +2993,121 @@ function TransferCard({ item }: { item: ActivityItem }) {
         </div>
       )}
     </Card>
+  )
+}
+
+/** Vertical tick stream for a batched split: enter from below, fill, float out. */
+function SplitTicker({ tickState, total, onDone }: { tickState: string; total: number; onDone?: () => void }) {
+  const chars = useMemo(() => tickState.split(''), [tickState])
+  const totalCount = Math.max(total, chars.length)
+  const MAX_VISIBLE = 4
+  const ROW_H = 30
+  const EXIT_MS = 380
+  const [nextIndex, setNextIndex] = useState(0)
+  const [rows, setRows] = useState<number[]>([])
+  const [flying, setFlying] = useState<Array<{ key: number; ok: boolean }>>([])
+  const flyKey = useRef(0)
+  const doneRef = useRef(false)
+
+  // Admit up to four deposits into the stage. Purely derived from nextIndex + rows so a strict
+  // double-effect cannot duplicate a row.
+  useEffect(() => {
+    if (rows.length >= MAX_VISIBLE || nextIndex >= totalCount) return
+    const start = nextIndex
+    const need = Math.min(MAX_VISIBLE - rows.length, totalCount - start)
+    if (need <= 0) return
+    setRows((r) => {
+      if (r.length >= MAX_VISIBLE) return r
+      const out = [...r]
+      for (let i = 0; i < need; i++) {
+        const idx = start + i
+        if (!out.includes(idx)) out.push(idx)
+      }
+      return out.slice(0, MAX_VISIBLE)
+    })
+    setNextIndex(start + need)
+  }, [nextIndex, rows.length, totalCount])
+
+  const terminalCount = useMemo(
+    () => chars.reduce((a, c) => a + (c === '0' ? 0 : 1), 0),
+    [chars],
+  )
+  const processed = nextIndex - rows.length
+  const backlog = Math.max(0, terminalCount - processed)
+  const hold = backlog > 80 ? 45 : backlog > 25 ? 110 : backlog > 8 ? 210 : 380
+
+  // The top pending deposit holds the stream; once it resolves it floats away and the next rises.
+  useEffect(() => {
+    if (rows.length === 0) return
+    const top = rows[0]
+    const status = chars[top] ?? '0'
+    if (status === '0') return
+    const timer = window.setTimeout(() => {
+      setRows((r) => (r[0] === top ? r.slice(1) : r))
+      const key = ++flyKey.current
+      setFlying((f) => [...f, { key, ok: status === '1' }])
+      window.setTimeout(() => setFlying((f) => f.filter((x) => x.key !== key)), EXIT_MS)
+    }, hold)
+    return () => window.clearTimeout(timer)
+  }, [rows, chars, hold])
+
+  useEffect(() => {
+    if (rows.length === 0 && nextIndex >= totalCount && flying.length === 0 && !doneRef.current && totalCount > 0) {
+      doneRef.current = true
+      onDone?.()
+    }
+  }, [rows.length, nextIndex, totalCount, flying.length, onDone])
+
+  const stageH = Math.min(MAX_VISIBLE, totalCount) * ROW_H
+  return (
+    <div className="relative overflow-hidden" style={{ height: stageH }}>
+      {flying.map((f) => (
+        <span
+          key={f.key}
+          className={`split-fly pointer-events-none absolute left-0 top-0 grid size-[18px] place-items-center rounded-full border ${
+            f.ok ? 'border-pos/60 bg-pos/15 text-pos' : 'border-neg/60 bg-neg/15 text-neg'
+          }`}
+        >
+          {f.ok ? <Check size={10} strokeWidth={3} /> : <X size={9} strokeWidth={3} />}
+        </span>
+      ))}
+      {rows.map((idx, slot) => {
+        const status = chars[idx] ?? '0'
+        return (
+          <div
+            key={idx}
+            className="absolute inset-x-0 top-0 will-change-transform"
+            style={{
+              transform: `translateY(${slot * ROW_H}px)`,
+              transition: 'transform 320ms cubic-bezier(0.22,1,0.36,1)',
+            }}
+          >
+            <div className="split-row-in flex h-[26px] items-center gap-2 text-[11px]">
+              <span
+                className={`grid size-[18px] shrink-0 place-items-center rounded-full border ${
+                  status === '1'
+                    ? 'tick-pop border-pos/60 bg-pos/15 text-pos'
+                    : status === '2'
+                      ? 'tick-fail border-neg/60 bg-neg/15 text-neg'
+                      : 'border-line-strong bg-ink-900 text-t3'
+                }`}
+              >
+                {status === '1' ? (
+                  <Check size={10} strokeWidth={3} />
+                ) : status === '2' ? (
+                  <X size={9} strokeWidth={3} />
+                ) : (
+                  <Loader2 size={10} className="spin" />
+                )}
+              </span>
+              <span className={status === '0' ? 'text-t3' : 'text-t1'}>{`Deposit ${idx + 1}`}</span>
+              <span className="ml-auto text-[10px] text-t3">
+                {status === '1' ? 'filled' : status === '2' ? 'failed' : 'filling…'}
+              </span>
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }

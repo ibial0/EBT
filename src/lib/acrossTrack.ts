@@ -162,6 +162,10 @@ export async function pollAcrossBatchOnce(id: string): Promise<'pending' | 'comp
     return 'pending'
   }
   if (expected > 0n && now >= baseline + expected) {
+    const n = Number(item.meta.batchDeposits ?? 0)
+    if (n > 0 && !hasTicks) {
+      flushTicks(id, '1'.repeat(n).split(''), `${n} of ${n} filled.`)
+    }
     updateStep(id, arrive.key, { status: 'done', note: 'Filled on the destination.' })
     finalizeFromSteps(id)
     return 'complete'
