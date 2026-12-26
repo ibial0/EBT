@@ -74,7 +74,7 @@ export function planSplit(amount: bigint, chunkMax: bigint, minChunk: bigint = 0
 export function maxDepositsPerBatch(
   gasLimit: bigint,
   gasPerDeposit = 120_000n,
-  byteBudget = 126_800,
+  byteBudget = 128_120,
   bytesPerDeposit = 640,
 ): number {
   if (gasLimit <= 0n || gasPerDeposit <= 0n) return 1

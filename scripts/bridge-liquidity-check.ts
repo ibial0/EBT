@@ -32,9 +32,9 @@ plan = planSplit(10n, 4n, 1n)
 check('remainder is preserved', plan.ok && plan.chunks.reduce((a, b) => a + b, 0n) === 10n && plan.chunks.every((c) => c <= 4n), J(plan.chunks))
 
 // Batching: 197 deposits fit one Sepolia tx; 1,440 split into two; OP Sepolia's 40M block needs more.
-check('Sepolia 197 deposits fit one batch under the 128KB tx limit', maxDepositsPerBatch(200_000_000n) === 197 && J(batchCounts(197, 197)) === '[197]')
-check('1,440 deposits become eight 197-deposit batches', batchCounts(1440, 197).length === 8 && batchCounts(1440, 197).reduce((a, b) => a + b, 0) === 1440)
-check('OP Sepolia is also capped by the tx byte limit at 197', maxDepositsPerBatch(40_000_000n) === 197)
+check('Sepolia fits 200 deposits per batch under the 128KB tx limit', maxDepositsPerBatch(200_000_000n) === 200 && J(batchCounts(197, 200)) === '[197]' && J(batchCounts(198, 200)) === '[198]')
+check('1,440 deposits become eight 200-deposit batches', batchCounts(1440, 200).length === 8 && batchCounts(1440, 200).reduce((a, b) => a + b, 0) === 1440)
+check('OP Sepolia is also capped by the tx byte limit at 200', maxDepositsPerBatch(40_000_000n) === 200)
 check('batch sizes always sum to the parts', batchCounts(1440, 200).reduce((a, b) => a + b, 0) === 1440)
 
 // Choose the fastest route that fits the amount.

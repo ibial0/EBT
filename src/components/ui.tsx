@@ -309,6 +309,7 @@ export function Modal({
   children,
   width = 'max-w-md',
   onBack,
+  closeIconSize = 16,
 }: {
   open: boolean
   onClose: () => void
@@ -316,6 +317,7 @@ export function Modal({
   children: ReactNode
   width?: string
   onBack?: () => void
+  closeIconSize?: number
 }) {
   useEffect(() => {
     if (!open) return
@@ -345,7 +347,7 @@ export function Modal({
           width,
         )}
       >
-        <div className="grid grid-cols-[28px_1fr_28px] items-center border-b border-line px-4 py-3.5">
+        <div className="grid grid-cols-[32px_1fr_32px] items-center border-b border-line px-4 py-3.5">
           <div>
             {onBack && (
               <button
@@ -361,9 +363,9 @@ export function Modal({
           <button
             onClick={onClose}
             aria-label="Close"
-            className="justify-self-end rounded-full p-1 text-t3 transition-colors hover:bg-ink-700 hover:text-t1"
+            className="grid size-8 place-items-center justify-self-end rounded-full text-t3 transition-colors hover:bg-ink-700 hover:text-t1"
           >
-            <X size={16} />
+            <X size={closeIconSize} />
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>

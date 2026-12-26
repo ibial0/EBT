@@ -7,7 +7,7 @@
  *    OP Sepolia, Unichain Sepolia, Polygon Amoy)
  *  - Live eth_call of depositV3 against Sepolia SpokePool (0x5ef6C01E11889d86803e0B23e3cB3F9E9d97B662)
  */
-import { encodeFunctionData, formatUnits, parseAbi } from 'viem'
+import { decodeEventLog, encodeFunctionData, formatUnits, parseAbi } from 'viem'
 import type { PublicClient } from 'viem'
 import { getChain, mustChain, type Address } from '../config/chains'
 import { findToken, nativeToken, tokensForChain, WETH, type TokenCfg } from '../config/tokens'
@@ -485,6 +485,49 @@ export async function fetchAcrossStatus(originChainId: number, depositTxHash: st
     return { state: 'expired', detail: `Deposit ${body.status}. Across relayers refund expired intents automatically.` }
   }
   return { state: 'pending', detail: `Across relayer status: ${body.status ?? 'pending'}` }
+}
+
+const fundsDepositedAbi = parseAbi([
+  'event V3FundsDeposited(address inputToken, address outputToken, uint256 inputAmount, uint256 outputAmount, uint256 indexed destinationChainId, uint32 indexed depositId, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, address indexed depositor, address recipient, address exclusiveRelayer, bytes message)',
+])
+
+/** Deposit ids emitted by SpokePool in a batch transaction, in call order. */
+export function depositIdsFromLogs(
+  logs: ReadonlyArray<{ address?: string; data?: `0x${string}`; topics?: readonly string[] }>,
+  spokePool: Address,
+): number[] {
+  const ids: number[] = []
+  for (const log of logs) {
+    if (!log.address || log.address.toLowerCase() !== spokePool.toLowerCase()) continue
+    if (!log.data || !log.topics) continue
+    try {
+      const ev = decodeEventLog({
+        abi: fundsDepositedAbi,
+        data: log.data,
+        topics: log.topics as [`0x${string}`, ...`0x${string}`[]],
+      })
+      if (ev.eventName === 'V3FundsDeposited') ids.push(Number((ev.args as { depositId: number }).depositId))
+    } catch {
+      /* not a deposit event */
+    }
+  }
+  return ids
+}
+
+/** Status of one deposit inside a batch, by its on-chain depositId. */
+export async function fetchAcrossDepositStatus(originChainId: number, depositId: number | string): Promise<AcrossStatusState> {
+  const res = await fetch(
+    `${ACROSS_API}/api/deposit/status?originChainId=${originChainId}&depositId=${depositId}`,
+    { headers: { accept: 'application/json' } },
+  )
+  if (res.status === 404) return { state: 'pending', detail: 'Deposit not indexed yet.' }
+  if (!res.ok) return { state: 'pending', detail: `Across API returned ${res.status}; retrying.` }
+  const body = (await res.json().catch(() => ({}))) as { status?: string; fillTx?: string; fillTxnRef?: string }
+  if (body.status === 'filled') return { state: 'filled', fillTx: body.fillTx ?? body.fillTxnRef }
+  if (body.status === 'expired' || body.status === 'refunded') {
+    return { state: 'expired', detail: `Deposit ${body.status}.` }
+  }
+  return { state: 'pending', detail: `Across deposit status: ${body.status ?? 'pending'}` }
 }
 
 export function isAcrossSupportedPair(fromId: number, toId: number): boolean {

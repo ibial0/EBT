@@ -684,3 +684,20 @@
 @media (prefers-reduced-motion: reduce) {
   .wallet-pane, .wallet-row, .eco-orb, .notice-in { animation: none !important; }
 }
+
+/* ── split bridge tick animation ── */
+@keyframes tickPop {
+  0% { transform: scale(0.55); opacity: 0.2; }
+  60% { transform: scale(1.14); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.tick-pop { animation: tickPop 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes tickFail {
+  0% { transform: scale(0.8); opacity: 0.5; }
+  55% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.tick-fail { animation: tickFail 280ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .tick-pop, .tick-fail { animation: none; }
+}

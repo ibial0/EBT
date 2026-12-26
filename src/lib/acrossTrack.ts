@@ -3,8 +3,8 @@
  * Polls the open-CORS Across Testnet indexer for deposit fill status and updates
  * local activity once the destination relayer transaction completes.
  */
-import { fetchAcrossStatus } from './across'
-import { finalizeFromSteps, getActivity, listActivity, updateStep, appendStep } from './activity'
+import { fetchAcrossDepositStatus, fetchAcrossStatus } from './across'
+import { finalizeFromSteps, getActivity, listActivity, updateStep, updateActivity, appendStep } from './activity'
 import { getAccount, getPublicClient } from 'wagmi/actions'
 import { wagmiConfig } from './wallet'
 import { parseAbi } from 'viem'
@@ -29,13 +29,131 @@ async function batchBalance(item: ReturnType<typeof getActivity>): Promise<bigin
     .catch(() => null)
 }
 
-/** One activity can stand for a batched split: completion is when the destination balance rises. */
+function sleep(ms: number) {
+  return new Promise((r) => window.setTimeout(r, ms))
+}
+
+function parseDepositIds(item: ReturnType<typeof getActivity>): number[] {
+  try {
+    const raw = item?.meta?.depositIds
+    if (typeof raw !== 'string') return []
+    const arr = JSON.parse(raw)
+    return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isFinite(n)) : []
+  } catch {
+    return []
+  }
+}
+
+function flushTicks(id: string, tick: string[], note?: string) {
+  const item = getActivity(id)
+  if (!item) return
+  const filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
+  const failed = tick.reduce((a, c) => a + (c === '2' ? 1 : 0), 0)
+  const steps = item.steps.map((s) =>
+    s.key.startsWith('arrive')
+      ? {
+          ...s,
+          status: (filled + failed === tick.length ? (filled > 0 ? 'done' : 'failed') : 'active') as 'done' | 'failed' | 'active',
+          note: note ?? `${filled} of ${tick.length} filled${failed ? ` · ${failed} failed` : ''}.`,
+          updatedAt: Date.now(),
+        }
+      : s,
+  )
+  updateActivity(id, {
+    meta: { ...item.meta, tickState: tick.join(''), filledCount: filled, failedCount: failed },
+    steps,
+  })
+}
+
+/**
+ * Poll every pending deposit inside a batched split. Updates are flushed while responses arrive
+ * so the tick row fills progressively instead of jumping at the end.
+ */
+async function sweepDepositTicks(id: string, item: NonNullable<ReturnType<typeof getActivity>>, ids: number[], tick: string[]) {
+  const pending: number[] = []
+  for (let i = 0; i < tick.length; i++) if (tick[i] === '0') pending.push(i)
+  if (pending.length === 0) return
+  let cursor = 0
+  let dirty = false
+  let lastFlush = Date.now()
+  const flush = (force = false) => {
+    if (!dirty) return
+    if (!force && Date.now() - lastFlush < 450) return
+    lastFlush = Date.now()
+    dirty = false
+    flushTicks(id, tick)
+  }
+  const workers = Array.from({ length: Math.min(10, pending.length) }, async () => {
+    while (true) {
+      const slot = cursor++
+      if (slot >= pending.length) break
+      const idx = pending[slot]
+      const st = await fetchAcrossDepositStatus(item.fromChainId, ids[idx]).catch(() => ({ state: 'pending' as const }))
+      if (st.state === 'filled') {
+        tick[idx] = '1'
+        dirty = true
+      } else if (st.state === 'expired') {
+        tick[idx] = '2'
+        dirty = true
+      }
+      flush()
+    }
+  })
+  await Promise.all(workers)
+  flush(true)
+}
+
+/** One activity can stand for a batched split: per-deposit ticks, with balance as a fallback. */
 export async function pollAcrossBatchOnce(id: string): Promise<'pending' | 'complete' | 'failed' | 'idle'> {
   const item = getActivity(id)
   if (!item || item.provider !== 'across' || !item.meta?.acrossBatch) return 'idle'
+  if (item.status === 'cancelled') return 'idle'
   const arrive = item.steps.find((s) => s.key.startsWith('arrive'))
   if (!arrive) return 'idle'
   if (arrive.status === 'done' && item.status === 'complete') return 'complete'
+
+  const ids = parseDepositIds(item)
+  const hasTicks = ids.length > 0 && typeof item.meta.tickState === 'string' && item.meta.tickState.length === ids.length
+  if (hasTicks) {
+    const tick = (item.meta.tickState as string).split('')
+    await sweepDepositTicks(id, item, ids, tick)
+
+    // Balance is the truth for delivery. If the indexer lags, the number of deposits whose value
+    // has already landed is derivable from the balance rise (deposits are equal-sized chunks).
+    const expected = BigInt(String(item.meta.expectedOut ?? '0'))
+    const baseline = BigInt(String(item.meta.baseline ?? '0'))
+    const now = await batchBalance(item)
+    if (now != null && expected > 0n) {
+      const delta = now > baseline ? now - baseline : 0n
+      const landed = Number((delta * BigInt(ids.length)) / expected)
+      let filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
+      for (let i = 0; i < tick.length && filled < Math.min(ids.length, landed); i++) {
+        if (tick[i] === '0') {
+          tick[i] = '1'
+          filled++
+        }
+      }
+      flushTicks(id, tick)
+    }
+
+    const filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
+    const failed = tick.reduce((a, c) => a + (c === '2' ? 1 : 0), 0)
+    const left = tick.length - filled - failed
+    if (left === 0) {
+      // Let the final tick animation paint before the card leaves the pending list.
+      await sleep(700)
+      flushTicks(
+        id,
+        tick,
+        `${filled} of ${tick.length} filled${failed ? ` · ${failed} expired/refunded` : ''}.`,
+      )
+      finalizeFromSteps(id)
+      return filled > 0 ? 'complete' : 'failed'
+    }
+    return 'pending'
+  }
+
+  // Legacy batch records without decoded deposit ids: fall back to the destination balance.
   const expected = BigInt(String(item.meta.expectedOut ?? '0'))
   const baseline = BigInt(String(item.meta.baseline ?? '0'))
   const now = await batchBalance(item)
@@ -56,7 +174,7 @@ export function startAcrossBatchTracking(id: string, opts?: { maxMinutes?: numbe
   const existing = running.get(id)
   if (existing) window.clearTimeout(existing)
   const deadline = Date.now() + (opts?.maxMinutes ?? 60) * 60_000
-  let delay = 4000
+  let delay = 3500
   const tick = async () => {
     try {
       const state = await pollAcrossBatchOnce(id)
@@ -77,10 +195,10 @@ export function startAcrossBatchTracking(id: string, opts?: { maxMinutes?: numbe
       }
       return
     }
-    delay = Math.min(Math.round(delay * 1.2), 20_000)
+    delay = Math.min(Math.round(delay * 1.15), 15_000)
     running.set(id, window.setTimeout(tick, delay))
   }
-  running.set(id, window.setTimeout(tick, 4000))
+  running.set(id, window.setTimeout(tick, 1500))
 }
 
 export function isAcrossTracking(id: string) {

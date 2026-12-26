@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { AppLink } from '../components/AppLink'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownUp, Check, ChevronDown, Info, Plus, Route as RouteIcon, UserRoundPlus, Wallet, X } from 'lucide-react'
+import { AlertTriangle, ArrowDownUp, Check, ChevronDown, Info, Plus, Route as RouteIcon, UserRoundPlus, Wallet, X } from 'lucide-react'
 import { encodeFunctionData, formatUnits } from 'viem'
 import { useAccount, useChainId, useSwitchChain } from 'wagmi'
 import { getPublicClient, getWalletClient } from 'wagmi/actions'
@@ -44,7 +44,7 @@ import { quoteBest, applySlippage, erc20Abi, erc20Allowance } from '../lib/unisw
 import { quoteBestV2, executeV2Swap } from '../lib/dexV2'
 import { executeCctpBridge, executeOpDeposit, executeOrbitDeposit } from '../lib/bridgeExec'
 import { executeSwap } from '../lib/swapExec'
-import { ACROSS_ETH_CHAINS, ACROSS_WETH, ACROSS_SPOKE_POOLS, fetchAcrossFee, fetchAcrossLimits, acrossChunkCap, executeAcrossBridge, buildAcrossDepositCalldata, buildAcrossBatchTx, type AcrossLimits } from '../lib/across'
+import { ACROSS_ETH_CHAINS, ACROSS_WETH, ACROSS_SPOKE_POOLS, fetchAcrossFee, fetchAcrossLimits, acrossChunkCap, executeAcrossBridge, buildAcrossDepositCalldata, buildAcrossBatchTx, depositIdsFromLogs, type AcrossLimits } from '../lib/across'
 import { startTracking } from '../lib/tracker'
 import { startDepositTracking } from '../lib/depositTrack'
 import { startOrbitTracking } from '../lib/orbitTrack'
@@ -782,13 +782,11 @@ export default function Bridge() {
     })
   }, [isNonEvmBridge, fromId, toId, source, dest])
   const pairKey = `${fromId}:${source?.address ?? ''}>${toId}:${dest?.address ?? ''}`
-  // A manual pick survives page switches, a reload clears it. Without one, the effect further down
-  // chooses the fastest route whose live liquidity limit actually covers the amount.
+  // A manual pick lasts for this pair until the user changes it, changes pair, leaves the page or
+  // reloads; only then does the fastest fitting route take over again.
   useEffect(() => {
-    if (!routes.length) return
-    const saved = lastSelection.bridgeRoute()
-    setManualProvider(saved && saved.pair === pairKey ? saved.provider : null)
-  }, [pairKey, routes.length])
+    setManualProvider(null)
+  }, [pairKey])
   const route: RouteCandidate | null = routes[routeIdx] ?? routes[0] ?? null
 
   // Live Across relayer limits for every route in the list (null for portals with no such cap).
@@ -1809,10 +1807,26 @@ export default function Bridge() {
           account: address as Address,
         })
         const hash = await sender.sendTransaction(tx)
-        const rc = await client.waitForTransactionReceipt({ hash })
-        if (rc.status !== 'success') throw new Error('The batched Across transaction reverted on the source chain.')
-        batchesSent++
-        doneCount += batchChunks.length
+        // The popup closes as soon as the wallet returns a hash; receipt waiting, tracking and the
+        // tick animation continue in the background on the right rail.
+        if (b === 0) setSplitOpen(false)
+
+        const metaBase = {
+          routeType: 'direct',
+          routeLabel: `Across v3 split ${b + 1}/${totalBatches}`,
+          txCount: batchChunks.length,
+          recipient: effectiveRecipient,
+          etaMs: 60000,
+          acrossBatch: true,
+          baseline: baseline.toString(),
+          expectedOut: batchOutput.toString(),
+          batchDeposits: batchChunks.length,
+          splitIndex: doneCount + batchChunks.length,
+          splitTotal: parts,
+          tickState: '0'.repeat(batchChunks.length),
+          filledCount: 0,
+          failedCount: 0,
+        } as Record<string, string | number | boolean | null>
 
         const item = addActivity({
           kind: 'bridge',
@@ -1825,24 +1839,12 @@ export default function Bridge() {
           amountIn: fmt(batchAmount, inTok.decimals, 6),
           amountOut: fmt(batchOutput, dest.decimals, 6),
           status: 'pending',
-          meta: {
-            routeType: 'direct',
-            routeLabel: `Across v3 split ${b + 1}/${totalBatches}`,
-            txCount: batchChunks.length,
-            recipient: effectiveRecipient,
-            etaMs: 60000,
-            acrossBatch: true,
-            baseline: baseline.toString(),
-            expectedOut: batchOutput.toString(),
-            batchDeposits: batchChunks.length,
-            splitIndex: doneCount,
-            splitTotal: parts,
-          },
+          meta: metaBase,
           steps: [
             {
               key: 'leg0',
               label: `Across split ${b + 1}/${totalBatches}: ${fromShort} → ${toShort} · ${batchChunks.length} deposits`,
-              status: 'done',
+              status: 'active',
               chainId: leg.from,
               hash,
             },
@@ -1855,6 +1857,27 @@ export default function Bridge() {
             },
           ],
         })
+
+        const rc = await client.waitForTransactionReceipt({ hash })
+        if (rc.status !== 'success') {
+          updateStep(item.id, 'leg0', { status: 'failed', hash, note: 'Reverted on the source chain.' })
+          updateStep(item.id, 'arrive0', { status: 'skipped', note: 'Nothing was sent.' })
+          finalizeFromSteps(item.id)
+          throw new Error('The batched Across transaction reverted on the source chain.')
+        }
+        batchesSent++
+        doneCount += batchChunks.length
+        const depositIds = depositIdsFromLogs(rc.logs, spokePool)
+        const fresh = getActivity(item.id)
+        if (fresh) {
+          updateActivity(item.id, {
+            meta: {
+              ...fresh.meta,
+              ...(depositIds.length === batchChunks.length ? { depositIds: JSON.stringify(depositIds) } : {}),
+            },
+            steps: fresh.steps.map((st) => (st.key === 'leg0' ? { ...st, status: 'done' as const, hash } : st)),
+          })
+        }
         setSplitDone(doneCount)
         startAcrossBatchTracking(item.id, {
           onDone: (st) =>
@@ -1899,17 +1922,12 @@ export default function Bridge() {
     if (!picked) return false
     setManualProvider(routeProvider(picked))
     setRouteIdx(alternativeIdx)
-    lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
     setSplitOpen(false)
     return true
   }
 
   function closeSplit() {
-    if (busy === 'split') return
-    // Not continuing a split returns to the auto-selected route that fits the amount.
-    if (overFastCap && alternativeIdx >= 0) {
-      if (switchToAlternative()) return
-    }
+    // Closing or cancelling never changes the route the user chose.
     setSplitOpen(false)
   }
 
@@ -2207,7 +2225,6 @@ export default function Bridge() {
                   const picked = routes[i]
                   if (picked) {
                     setManualProvider(routeProvider(picked))
-                    lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
                   }
                 }}
               />
@@ -2659,12 +2676,16 @@ export default function Bridge() {
         onClose={closeSplit}
         title={splitDone > 0 ? `Continue split · ${splitRemainingParts} left` : `Split into ${splitPlan?.parts ?? 0} bridges?`}
         width="max-w-[460px]"
+        closeIconSize={20}
       >
         {splitPlan?.ok && splitQuote.data && (
           <div className="space-y-4 px-5 py-5">
             {splitImpractical ? (
-              <div className="rounded-lg border border-warn/35 bg-warn/8 px-3 py-3">
-                <div className="text-[12px] font-semibold text-t1">This split is not practical</div>
+              <div className="rounded-lg border border-neg/40 bg-neg/10 px-3 py-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle size={15} className="shrink-0 text-neg" />
+                  <div className="text-[12px] font-semibold text-neg">This split is not practical</div>
+                </div>
                 <p className="mt-1.5 text-[11.5px] leading-relaxed text-t2">
                   {`${splitPlan.parts} Across deposits fit in ${splitQuote.data.batchTotal} transaction${
                     splitQuote.data.batchTotal === 1 ? '' : 's'
@@ -2775,13 +2796,12 @@ export default function Bridge() {
                 full
                 variant="secondary"
                 className="h-11"
-                disabled={busy === 'split'}
                 onClick={() => {
-                  if (overFastCap && alternativeRoute) switchToAlternative()
+                  if (busy !== 'split' && splitImpractical && alternativeRoute) switchToAlternative()
                   else setSplitOpen(false)
                 }}
               >
-                {splitImpractical && alternativeRoute ? `Use ${alternativeName} instead` : 'Cancel'}
+                {busy === 'split' ? 'Run in background' : splitImpractical && alternativeRoute ? `Use ${alternativeName} instead` : 'Cancel'}
               </Button>
               <Button
                 full
@@ -2858,11 +2878,29 @@ function TransferCard({ item }: { item: ActivityItem }) {
       setClaiming(false)
     }
   }
+  const tickState = typeof item.meta?.tickState === 'string' ? item.meta.tickState : ''
+  const splitTotal = Number(item.meta?.batchDeposits ?? item.meta?.splitTotal ?? 0) || tickState.length
+  const isSplit = item.meta?.acrossBatch === true && tickState.length > 0
+  const ticks = isSplit ? tickState.split('') : []
+  const filledTicks = ticks.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
+  const failedTicks = ticks.reduce((a, c) => a + (c === '2' ? 1 : 0), 0)
+  const pendingTicks = ticks.length - filledTicks - failedTicks
   const done = item.steps.filter((s) => s.status === 'done' || s.status === 'skipped').length
   const total = Math.max(item.steps.length, 1)
   const activeStep = item.steps.some((s) => s.status === 'active')
-  const pctDone = Math.round(((done + (activeStep ? 0.5 : 0)) / total) * 100)
+  const pctDone = isSplit
+    ? Math.round(((filledTicks + failedTicks) / Math.max(ticks.length, 1)) * 100)
+    : Math.round(((done + (activeStep ? 0.5 : 0)) / total) * 100)
   const current = item.steps.find((s) => s.status === 'active') ?? item.steps.find((s) => s.status === 'pending')
+  const splitStatus = isSplit
+    ? pendingTicks === 0
+      ? failedTicks > 0
+        ? `${filledTicks} filled · ${failedTicks} failed`
+        : `Filled on ${to?.short ?? 'destination'}`
+      : failedTicks > 0
+        ? `Filling · ${failedTicks} failed, continuing`
+        : `Filling ${ticks.length} deposits on ${to?.short ?? 'destination'}`
+    : current?.label ?? 'Working'
 
   return (
     <Card className="enter shrink-0">
@@ -2908,15 +2946,54 @@ function TransferCard({ item }: { item: ActivityItem }) {
           )}
         </div>
         <div className="mt-2.5 flex items-baseline justify-between gap-2 text-[11px]">
-          <span className="truncate text-t2">{current?.label ?? 'Working'}</span>
+          <span className="truncate text-t2">{splitStatus}</span>
           <span className="figure shrink-0 text-t3">
             {item.amountIn} {item.tokenIn.symbol} → {to?.short}
           </span>
         </div>
       </div>
-      <div className="border-t border-line px-4 py-2.5">
-        <Timeline steps={item.steps} compact />
-      </div>
+      {isSplit ? (
+        <div className="border-t border-line px-4 py-2.5">
+          <div className="mb-2 flex items-center justify-between gap-2 text-[10.5px]">
+            <span className="text-t2">
+              {filledTicks} / {ticks.length} filled
+              {failedTicks > 0 && <span className="text-neg">{` · ${failedTicks} failed`}</span>}
+            </span>
+            <span className="mono text-t3">{`${ticks.length} deposits · 1 tx`}</span>
+          </div>
+          <div
+            className="grid gap-1.5"
+            style={{ gridTemplateColumns: 'repeat(auto-fill, 18px)' }}
+            aria-label={`${filledTicks} of ${ticks.length} deposits filled`}
+          >
+            {ticks.map((c, i) => (
+              <span
+                key={i}
+                title={c === '1' ? `Deposit ${i + 1}: filled` : c === '2' ? `Deposit ${i + 1}: failed` : `Deposit ${i + 1}: waiting`}
+                className={`grid size-[18px] place-items-center rounded-full border transition-colors duration-300 ${
+                  c === '1'
+                    ? 'tick-pop border-pos/60 bg-pos/15 text-pos'
+                    : c === '2'
+                      ? 'tick-fail border-neg/60 bg-neg/15 text-neg'
+                      : 'border-line-strong bg-ink-850 text-transparent'
+                }`}
+              >
+                {c === '1' ? (
+                  <Check size={10} strokeWidth={3} />
+                ) : c === '2' ? (
+                  <X size={9} strokeWidth={3} />
+                ) : (
+                  <span className="size-1 rounded-full bg-line-strong" />
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="border-t border-line px-4 py-2.5">
+          <Timeline steps={item.steps} compact />
+        </div>
+      )}
       {canClaim && (
         <div className="border-t border-line px-4 py-2.5">
           <button

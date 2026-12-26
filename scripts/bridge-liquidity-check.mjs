@@ -33,7 +33,7 @@ function planSplit(amount, chunkMax, minChunk = 0n) {
   }
   return { ok: true, parts, chunks };
 }
-function maxDepositsPerBatch(gasLimit, gasPerDeposit = 120000n, byteBudget = 126800, bytesPerDeposit = 640) {
+function maxDepositsPerBatch(gasLimit, gasPerDeposit = 120000n, byteBudget = 128120, bytesPerDeposit = 640) {
   if (gasLimit <= 0n || gasPerDeposit <= 0n) return 1;
   const budget = gasLimit * 6n / 10n;
   const byGas = budget / gasPerDeposit;
@@ -84,9 +84,9 @@ plan = planSplit(E(7.2), E(7.2), 0n);
 check("amount within cap needs no split", !plan.ok && plan.reason === "not_needed" && plan.parts === 1, J(plan));
 plan = planSplit(10n, 4n, 1n);
 check("remainder is preserved", plan.ok && plan.chunks.reduce((a, b) => a + b, 0n) === 10n && plan.chunks.every((c) => c <= 4n), J(plan.chunks));
-check("Sepolia 197 deposits fit one batch under the 128KB tx limit", maxDepositsPerBatch(200000000n) === 197 && J(batchCounts(197, 197)) === "[197]");
-check("1,440 deposits become eight 197-deposit batches", batchCounts(1440, 197).length === 8 && batchCounts(1440, 197).reduce((a, b) => a + b, 0) === 1440);
-check("OP Sepolia is also capped by the tx byte limit at 197", maxDepositsPerBatch(40000000n) === 197);
+check("Sepolia fits 200 deposits per batch under the 128KB tx limit", maxDepositsPerBatch(200000000n) === 200 && J(batchCounts(197, 200)) === "[197]" && J(batchCounts(198, 200)) === "[198]");
+check("1,440 deposits become eight 200-deposit batches", batchCounts(1440, 200).length === 8 && batchCounts(1440, 200).reduce((a, b) => a + b, 0) === 1440);
+check("OP Sepolia is also capped by the tx byte limit at 200", maxDepositsPerBatch(40000000n) === 200);
 check("batch sizes always sum to the parts", batchCounts(1440, 200).reduce((a, b) => a + b, 0) === 1440);
 var routes = [
   { speed: 0, capMax: E(5e-3) },

@@ -37290,6 +37290,9 @@ var multicall3Abi2 = parseAbi([
   "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])"
 ]);
 var spokeMulticallAbi = parseAbi(["function multicall(bytes[] data) returns (bytes[] results)"]);
+var fundsDepositedAbi = parseAbi([
+  "event V3FundsDeposited(address inputToken, address outputToken, uint256 inputAmount, uint256 outputAmount, uint256 indexed destinationChainId, uint32 indexed depositId, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, address indexed depositor, address recipient, address exclusiveRelayer, bytes message)"
+]);
 
 // src/lib/stargate.ts
 var STARGATE_CHAINS = {
