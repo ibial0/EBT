@@ -518,7 +518,7 @@ export function depositIdsFromLogs(
 export async function fetchAcrossDepositStatus(originChainId: number, depositId: number | string): Promise<AcrossStatusState> {
   const res = await fetch(
     `${ACROSS_API}/api/deposit/status?originChainId=${originChainId}&depositId=${depositId}`,
-    { headers: { accept: 'application/json' } },
+    { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) },
   )
   if (res.status === 404) return { state: 'pending', detail: 'Deposit not indexed yet.' }
   if (!res.ok) return { state: 'pending', detail: `Across API returned ${res.status}; retrying.` }

@@ -1,4 +1,5 @@
 import { StrictMode, useEffect } from 'react'
+import { useAccount } from 'wagmi'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { WagmiProvider } from 'wagmi'
@@ -30,6 +31,20 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 15_000 } },
 })
 
+
+/** Resume background trackers as soon as the wallet is actually known (auto-reconnect is async). */
+function ResumeOnConnect() {
+  const { address } = useAccount()
+  useEffect(() => {
+    if (!address) return
+    resumeTracking()
+    resumeAcrossTracking()
+    resumeDepositTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
+    resumeOrbitTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
+  }, [address])
+  return null
+}
+
 function Root() {
   useEffect(() => {
     initCustomDexes()
@@ -39,10 +54,6 @@ function Root() {
     void syncOrbitConfirmations()
     const orbitTimer = window.setInterval(() => void syncOrbitConfirmations(), 30_000)
     const ghostTimer = window.setInterval(() => reconcileUnsigned(), 5 * 60_000)
-    resumeTracking()
-    resumeAcrossTracking()
-    resumeDepositTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
-    resumeOrbitTracking((chainId) => getPublicClient(wagmiConfig, { chainId: chainId as never }))
       return () => {
       window.clearInterval(orbitTimer)
       window.clearInterval(ghostTimer)
@@ -53,6 +64,7 @@ function Root() {
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <ErrorBoundary>
+            <ResumeOnConnect />
             <App />
           </ErrorBoundary>
         </BrowserRouter>

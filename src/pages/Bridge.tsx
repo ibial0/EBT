@@ -3058,9 +3058,16 @@ function SplitTicker({ tickState, total, onDone }: { tickState: string; total: n
     }
   }, [rows.length, nextIndex, totalCount, flying.length, onDone])
 
-  const stageH = Math.min(MAX_VISIBLE, totalCount) * ROW_H
+  const remaining = Math.max(0, totalCount - processed)
+  const stageH = Math.max(
+    remaining > 0 ? Math.min(MAX_VISIBLE, remaining) * ROW_H : 0,
+    flying.length > 0 ? ROW_H : 0,
+  )
   return (
-    <div className="relative overflow-hidden" style={{ height: stageH }}>
+    <div
+      className="relative overflow-hidden"
+      style={{ height: stageH, transition: 'height 320ms cubic-bezier(0.22,1,0.36,1)' }}
+    >
       {flying.map((f) => (
         <span
           key={f.key}

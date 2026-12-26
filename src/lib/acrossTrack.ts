@@ -29,10 +29,6 @@ async function batchBalance(item: ReturnType<typeof getActivity>): Promise<bigin
     .catch(() => null)
 }
 
-function sleep(ms: number) {
-  return new Promise((r) => window.setTimeout(r, ms))
-}
-
 function parseDepositIds(item: ReturnType<typeof getActivity>): number[] {
   try {
     const raw = item?.meta?.depositIds
@@ -44,16 +40,28 @@ function parseDepositIds(item: ReturnType<typeof getActivity>): number[] {
   }
 }
 
+function tickCounts(tick: string[]) {
+  let filled = 0
+  let failed = 0
+  for (const c of tick) {
+    if (c === '1') filled++
+    else if (c === '2') failed++
+  }
+  return { filled, failed, pending: tick.length - filled - failed }
+}
+
 function flushTicks(id: string, tick: string[], note?: string) {
   const item = getActivity(id)
   if (!item) return
-  const filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
-  const failed = tick.reduce((a, c) => a + (c === '2' ? 1 : 0), 0)
+  const { filled, failed } = tickCounts(tick)
   const steps = item.steps.map((s) =>
     s.key.startsWith('arrive')
       ? {
           ...s,
-          status: (filled + failed === tick.length ? (filled > 0 ? 'done' : 'failed') : 'active') as 'done' | 'failed' | 'active',
+          status: (filled + failed === tick.length ? (filled > 0 ? 'done' : 'failed') : 'active') as
+            | 'done'
+            | 'failed'
+            | 'active',
           note: note ?? `${filled} of ${tick.length} filled${failed ? ` · ${failed} failed` : ''}.`,
           updatedAt: Date.now(),
         }
@@ -65,45 +73,71 @@ function flushTicks(id: string, tick: string[], note?: string) {
   })
 }
 
+const sweeping = new Set<string>()
+
 /**
- * Poll every pending deposit inside a batched split. Updates are flushed while responses arrive
- * so the tick row fills progressively instead of jumping at the end.
+ * Query per-deposit statuses in the background. Runs independently of the balance pulse so a big
+ * sweep never blocks tick progress; results are merged into whatever tickState is current.
  */
-async function sweepDepositTicks(id: string, item: NonNullable<ReturnType<typeof getActivity>>, ids: number[], tick: string[]) {
-  const pending: number[] = []
-  for (let i = 0; i < tick.length; i++) if (tick[i] === '0') pending.push(i)
-  if (pending.length === 0) return
+async function runStatusSweep(id: string) {
+  if (sweeping.has(id)) return
+  const first = getActivity(id)
+  if (!first) return
+  const ids = parseDepositIds(first)
+  const ts0 = typeof first.meta?.tickState === 'string' ? first.meta.tickState : ''
+  if (!ids.length || ids.length !== ts0.length) return
+  const pendingIdx: number[] = []
+  for (let i = 0; i < ts0.length; i++) if (ts0[i] === '0') pendingIdx.push(i)
+  if (!pendingIdx.length) return
+  sweeping.add(id)
   let cursor = 0
-  let dirty = false
+  const results = new Map<number, '1' | '2'>()
   let lastFlush = Date.now()
-  const flush = (force = false) => {
-    if (!dirty) return
-    if (!force && Date.now() - lastFlush < 450) return
+  const flushResults = (force = false) => {
+    if (results.size === 0) return
+    if (!force && Date.now() - lastFlush < 400) return
     lastFlush = Date.now()
-    dirty = false
-    flushTicks(id, tick)
-  }
-  const workers = Array.from({ length: Math.min(10, pending.length) }, async () => {
-    while (true) {
-      const slot = cursor++
-      if (slot >= pending.length) break
-      const idx = pending[slot]
-      const st = await fetchAcrossDepositStatus(item.fromChainId, ids[idx]).catch(() => ({ state: 'pending' as const }))
-      if (st.state === 'filled') {
-        tick[idx] = '1'
-        dirty = true
-      } else if (st.state === 'expired') {
-        tick[idx] = '2'
-        dirty = true
+    const cur = getActivity(id)
+    if (!cur) return
+    const curTs = typeof cur.meta?.tickState === 'string' ? cur.meta.tickState : ''
+    if (!curTs) return
+    const next = curTs.split('')
+    let changed = false
+    for (const [idx, val] of results) {
+      if (idx < next.length && next[idx] === '0') {
+        next[idx] = val
+        changed = true
       }
-      flush()
     }
-  })
-  await Promise.all(workers)
-  flush(true)
+    results.clear()
+    if (changed) flushTicks(id, next)
+  }
+  try {
+    const workers = Array.from({ length: Math.min(12, pendingIdx.length) }, async () => {
+      while (true) {
+        const slot = cursor++
+        if (slot >= pendingIdx.length) break
+        const cur = getActivity(id)
+        if (!cur || cur.status === 'cancelled') return
+        const idx = pendingIdx[slot]
+        const curTs = typeof cur.meta?.tickState === 'string' ? cur.meta.tickState : ''
+        if (curTs[idx] !== '0') continue
+        const st = await fetchAcrossDepositStatus(first.fromChainId, ids[idx]).catch(
+          () => ({ state: 'pending' as const }),
+        )
+        if (st.state === 'filled') results.set(idx, '1')
+        else if (st.state === 'expired') results.set(idx, '2')
+        flushResults()
+      }
+    })
+    await Promise.all(workers)
+    flushResults(true)
+  } finally {
+    sweeping.delete(id)
+  }
 }
 
-/** One activity can stand for a batched split: per-deposit ticks, with balance as a fallback. */
+/** One activity can stand for a batched split: per-deposit ticks, with balance as the live truth. */
 export async function pollAcrossBatchOnce(id: string): Promise<'pending' | 'complete' | 'failed' | 'idle'> {
   const item = getActivity(id)
   if (!item || item.provider !== 'across' || !item.meta?.acrossBatch) return 'idle'
@@ -113,43 +147,43 @@ export async function pollAcrossBatchOnce(id: string): Promise<'pending' | 'comp
   if (arrive.status === 'done' && item.status === 'complete') return 'complete'
 
   const ids = parseDepositIds(item)
-  const hasTicks = ids.length > 0 && typeof item.meta.tickState === 'string' && item.meta.tickState.length === ids.length
+  const hasTicks =
+    ids.length > 0 &&
+    typeof item.meta.tickState === 'string' &&
+    item.meta.tickState.length === ids.length
   if (hasTicks) {
-    const tick = (item.meta.tickState as string).split('')
-    await sweepDepositTicks(id, item, ids, tick)
+    let tick = (item.meta.tickState as string).split('')
 
-    // Balance is the truth for delivery. If the indexer lags, the number of deposits whose value
-    // has already landed is derivable from the balance rise (deposits are equal-sized chunks).
+    // 1. Destination balance is the fastest truth: each landed deposit raises it immediately.
     const expected = BigInt(String(item.meta.expectedOut ?? '0'))
     const baseline = BigInt(String(item.meta.baseline ?? '0'))
     const now = await batchBalance(item)
     if (now != null && expected > 0n) {
       const delta = now > baseline ? now - baseline : 0n
-      const landed = Number((delta * BigInt(ids.length)) / expected)
-      let filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
-      for (let i = 0; i < tick.length && filled < Math.min(ids.length, landed); i++) {
-        if (tick[i] === '0') {
-          tick[i] = '1'
-          filled++
+      const landed = Math.min(ids.length, Number((delta * BigInt(ids.length)) / expected))
+      let filled = tickCounts(tick).filled
+      if (landed > filled) {
+        const next = tick.slice()
+        for (let i = 0; i < next.length && filled < landed; i++) {
+          if (next[i] === '0') {
+            next[i] = '1'
+            filled++
+          }
         }
+        tick = next
+        flushTicks(id, tick)
       }
-      flushTicks(id, tick)
     }
 
-    const filled = tick.reduce((a, c) => a + (c === '1' ? 1 : 0), 0)
-    const failed = tick.reduce((a, c) => a + (c === '2' ? 1 : 0), 0)
-    const left = tick.length - filled - failed
-    if (left === 0) {
-      // Let the final tick animation paint before the card leaves the pending list.
-      await sleep(700)
-      flushTicks(
-        id,
-        tick,
-        `${filled} of ${tick.length} filled${failed ? ` · ${failed} expired/refunded` : ''}.`,
-      )
+    const { filled, failed, pending } = tickCounts(tick)
+    if (pending === 0) {
+      flushTicks(id, tick, `${filled} of ${tick.length} filled${failed ? ` · ${failed} expired/refunded` : ''}.`)
       finalizeFromSteps(id)
       return filled > 0 ? 'complete' : 'failed'
     }
+
+    // 2. Status sweep runs in the background for expiry/fill detail; never blocks the pulse.
+    void runStatusSweep(id)
     return 'pending'
   }
 
@@ -163,9 +197,7 @@ export async function pollAcrossBatchOnce(id: string): Promise<'pending' | 'comp
   }
   if (expected > 0n && now >= baseline + expected) {
     const n = Number(item.meta.batchDeposits ?? 0)
-    if (n > 0 && !hasTicks) {
-      flushTicks(id, '1'.repeat(n).split(''), `${n} of ${n} filled.`)
-    }
+    if (n > 0) flushTicks(id, '1'.repeat(n).split(''), `${n} of ${n} filled.`)
     updateStep(id, arrive.key, { status: 'done', note: 'Filled on the destination.' })
     finalizeFromSteps(id)
     return 'complete'
@@ -178,7 +210,7 @@ export function startAcrossBatchTracking(id: string, opts?: { maxMinutes?: numbe
   const existing = running.get(id)
   if (existing) window.clearTimeout(existing)
   const deadline = Date.now() + (opts?.maxMinutes ?? 60) * 60_000
-  let delay = 3500
+  let delay = 1600
   const tick = async () => {
     try {
       const state = await pollAcrossBatchOnce(id)
@@ -199,10 +231,10 @@ export function startAcrossBatchTracking(id: string, opts?: { maxMinutes?: numbe
       }
       return
     }
-    delay = Math.min(Math.round(delay * 1.15), 15_000)
+    delay = Math.min(Math.round(delay * 1.08), 5000)
     running.set(id, window.setTimeout(tick, delay))
   }
-  running.set(id, window.setTimeout(tick, 1500))
+  running.set(id, window.setTimeout(tick, 1200))
 }
 
 export function isAcrossTracking(id: string) {
