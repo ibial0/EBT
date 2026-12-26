@@ -71,10 +71,17 @@ export function planSplit(amount: bigint, chunkMax: bigint, minChunk: bigint = 0
  * 93k gas inside Multicall3.aggregate3Value (~66k marginal in a batch); 120k per deposit plus a 60%
  * block budget leaves a wide safety margin.
  */
-export function maxDepositsPerBatch(gasLimit: bigint, gasPerDeposit = 120_000n): number {
+export function maxDepositsPerBatch(
+  gasLimit: bigint,
+  gasPerDeposit = 120_000n,
+  byteBudget = 126_800,
+  bytesPerDeposit = 640,
+): number {
   if (gasLimit <= 0n || gasPerDeposit <= 0n) return 1
   const budget = (gasLimit * 6n) / 10n
-  const n = budget / gasPerDeposit
+  const byGas = budget / gasPerDeposit
+  const byBytes = BigInt(Math.max(1, Math.floor((byteBudget - 120) / Math.max(1, bytesPerDeposit))))
+  const n = byGas < byBytes ? byGas : byBytes
   if (n < 1n) return 1
   if (n > 2000n) return 2000
   return Number(n)
