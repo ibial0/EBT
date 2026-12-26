@@ -40,15 +40,15 @@ import { ConnectButton } from '../components/Layout'
 import { Timeline } from '../components/Timeline'
 import { addActivity, updateStep, updateActivity, finalizeFromSteps, getActivity, useActivity, cancelActivity, type ActivityItem } from '../lib/activity'
 import { fetchCctpFees, maxFeeFor } from '../lib/cctp'
-import { quoteBest, applySlippage, erc20Abi } from '../lib/uniswap'
+import { quoteBest, applySlippage, erc20Abi, erc20Allowance } from '../lib/uniswap'
 import { quoteBestV2, executeV2Swap } from '../lib/dexV2'
 import { executeCctpBridge, executeOpDeposit, executeOrbitDeposit } from '../lib/bridgeExec'
 import { executeSwap } from '../lib/swapExec'
-import { ACROSS_ETH_CHAINS, ACROSS_WETH, fetchAcrossFee, fetchAcrossLimits, acrossChunkCap, executeAcrossBridge, type AcrossLimits } from '../lib/across'
+import { ACROSS_ETH_CHAINS, ACROSS_WETH, ACROSS_SPOKE_POOLS, fetchAcrossFee, fetchAcrossLimits, acrossChunkCap, executeAcrossBridge, buildAcrossDepositCalldata, buildAcrossBatchTx, type AcrossLimits } from '../lib/across'
 import { startTracking } from '../lib/tracker'
 import { startDepositTracking } from '../lib/depositTrack'
 import { startOrbitTracking } from '../lib/orbitTrack'
-import { startAcrossTracking } from '../lib/acrossTrack'
+import { startAcrossTracking, startAcrossBatchTracking } from '../lib/acrossTrack'
 import { ORBIT_ETH_NATIVE, orbitBridgeFor } from '../config/orbit'
 import { fmt, safeParseUnits, shortAddr } from '../lib/format'
 import { checkGas, prepareTx, walletSender } from '../lib/tx'
@@ -56,7 +56,7 @@ import { decodeTxError } from '../lib/errors'
 import { ensureWalletChain, wagmiConfig } from '../lib/wallet'
 import { findRoutes, nativeSymbolOf, noRouteReason, reachableDestTokens, usableSourceTokens, type RouteCandidate, type RouteLeg } from '../lib/routes'
 import { TokenPicker, syntheticChainForNetwork, type PickerGroup } from '../components/TokenPicker'
-import { pickAutoRoute, planSplit, splitEtaMs, MAX_SPLIT_TXS } from '../lib/bridgeLiquidity'
+import { pickAutoRoute, planSplit, splitEtaMs, batchCounts, maxDepositsPerBatch, IMPRACTICAL_SPLIT_PARTS } from '../lib/bridgeLiquidity'
 
 const NATIVE = '0x0000000000000000000000000000000000000000'
 
@@ -615,7 +615,7 @@ export default function Bridge() {
   const [routeIdx, setRouteIdx] = useState(0)
   const [manualProvider, setManualProvider] = useState<string | null>(null)
   const [splitOpen, setSplitOpen] = useState(false)
-  const [splitProgress, setSplitProgress] = useState<{ done: number; total: number } | null>(null)
+  const [splitProgress, setSplitProgress] = useState<{ done: number; total: number; batch?: number; batches?: number } | null>(null)
   const [splitError, setSplitError] = useState<string | null>(null)
   const [splitDone, setSplitDone] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
@@ -1074,7 +1074,7 @@ export default function Bridge() {
   const overFastCap = Boolean(selectedCap && amountIn > selectedCap.maxDeposit)
   const splitPlan =
     overFastCap && selectedCap && selectedChunkCap > 0n
-      ? planSplit(amountIn, selectedChunkCap, selectedCap.minDeposit, MAX_SPLIT_TXS)
+      ? planSplit(amountIn, selectedChunkCap, selectedCap.minDeposit)
       : null
   const canSplit = Boolean(
     splitPlan?.ok && route && route.legs.length === 1 && selectedAcrossLeg?.kind === 'across',
@@ -1091,10 +1091,18 @@ export default function Bridge() {
     ],
     queryFn: async () => {
       if (!selectedAcrossLeg || selectedAcrossLeg.kind !== 'across' || !splitPlan?.ok) return null
+      const client = getPublicClient(wagmiConfig, { chainId: selectedAcrossLeg.from as never })
+      if (!client) throw new Error('No RPC for the source chain.')
       const inTok = symbolOn(selectedAcrossLeg.from, selectedAcrossLeg.inToken)
       const sym = selectedAcrossLeg.isNative ? nativeSymbolOf(selectedAcrossLeg.from) : inTok.symbol
-      const quotes = await Promise.all(
-        splitPlan.chunks.map((chunk) =>
+      const block = await client.getBlock()
+      const perBatch = maxDepositsPerBatch(block.gasLimit)
+      const batchList = batchCounts(splitPlan.parts, perBatch)
+
+      // Quote each distinct chunk size once: a 197-way equal split is one API call, not 197.
+      const unique = [...new Set(splitPlan.chunks.map((c) => c.toString()))].map((x) => BigInt(x))
+      const fetched = await Promise.all(
+        unique.map((chunk) =>
           fetchAcrossFee({
             fromId: selectedAcrossLeg.from,
             toId: selectedAcrossLeg.to,
@@ -1106,13 +1114,30 @@ export default function Bridge() {
           }),
         ),
       )
+      const byAmount = new Map(fetched.map((q, i) => [unique[i].toString(), q]))
+      const items = splitPlan.chunks.map((c) => {
+        const q = byAmount.get(c.toString())!
+        return { out: q.outputAmount, fee: q.totalFee }
+      })
+      let needsApproval = false
+      if (!selectedAcrossLeg.isNative && address) {
+        const spender = ACROSS_SPOKE_POOLS[selectedAcrossLeg.from]
+        if (spender) {
+          const allowance = await erc20Allowance(client, selectedAcrossLeg.inToken, address as Address, spender)
+          needsApproval = allowance < amountIn
+        }
+      }
       return {
         parts: splitPlan.parts,
         chunks: splitPlan.chunks,
-        items: quotes.map((q) => ({ out: q.outputAmount, fee: q.totalFee })),
-        totalOut: quotes.reduce((a, q) => a + q.outputAmount, 0n),
-        totalFee: quotes.reduce((a, q) => a + q.totalFee, 0n),
-        fillSec: Math.max(10, ...quotes.map((q) => q.estimatedFillTimeSec)),
+        items,
+        totalOut: items.reduce((a, x) => a + x.out, 0n),
+        totalFee: items.reduce((a, x) => a + x.fee, 0n),
+        fillSec: Math.max(10, ...fetched.map((q) => q.estimatedFillTimeSec)),
+        batches: batchList,
+        batchTotal: batchList.length,
+        maxPerBatch: perBatch,
+        needsApproval,
       }
     },
     enabled: Boolean(canSplit && amountIn > 0n),
@@ -1126,6 +1151,8 @@ export default function Bridge() {
     if (cap && amountIn > cap) continue
     if (alternativeIdx < 0 || routeSpeed(routes[i]) < routeSpeed(routes[alternativeIdx])) alternativeIdx = i
   }
+  const alternativeRoute = alternativeIdx >= 0 ? routes[alternativeIdx] : null
+  const alternativeName = alternativeRoute ? routeShortName(alternativeRoute.legs, alternativeIdx) : ''
   // A new amount or pair starts a fresh split; a partial split can be resumed until then.
   useEffect(() => {
     setSplitDone(0)
@@ -1135,12 +1162,22 @@ export default function Bridge() {
     if (!overFastCap) setSplitOpen(false)
   }, [overFastCap])
   const splitReady = Boolean(canSplit && splitQuote.data && !splitQuote.isError)
-  const splitEta = splitQuote.data ? splitEtaMs(splitQuote.data.parts, splitQuote.data.fillSec) : 0
+  const splitImpractical = Boolean(splitPlan?.ok && splitPlan.parts > IMPRACTICAL_SPLIT_PARTS)
+  const splitEta = splitQuote.data
+    ? splitEtaMs(splitQuote.data.batchTotal, splitQuote.data.fillSec, splitQuote.data.needsApproval ? 1 : 0)
+    : 0
+  const splitNeedsApprovalNow = Boolean(splitQuote.data?.needsApproval && splitDone === 0)
+  const splitWalletTxs = splitQuote.data ? splitQuote.data.batchTotal + (splitNeedsApprovalNow ? 1 : 0) : 0
   const splitRemainingParts = splitPlan?.ok ? Math.max(0, splitPlan.parts - splitDone) : 0
   const splitRemaining = splitQuote.data ? splitQuote.data.items.slice(splitDone) : []
   const splitRemainingOut = splitRemaining.reduce((a, x) => a + x.out, 0n)
   const splitRemainingFee = splitRemaining.reduce((a, x) => a + x.fee, 0n)
-  const splitRemainingEta = splitQuote.data ? splitEtaMs(splitRemainingParts, splitQuote.data.fillSec) : 0
+  const splitRemainingBatches = splitQuote.data
+    ? batchCounts(splitRemainingParts, splitQuote.data.maxPerBatch).length
+    : 0
+  const splitRemainingEta = splitQuote.data
+    ? splitEtaMs(splitRemainingBatches, splitQuote.data.fillSec, splitQuote.data.needsApproval && splitDone === 0 ? 1 : 0)
+    : 0
   // A failed single quote returns 0: show the split total instead of a false zero when over the cap.
   const displayOut: bigint | null = overFastCap ? splitQuote.data?.totalOut ?? null : estimate.data?.amountOut ?? null
 
@@ -1639,7 +1676,7 @@ export default function Bridge() {
     }
   }
 
-  /** Fast split: several bounded Across deposits instead of one over-cap deposit. */
+  /** Fast split: bounded Across deposits, batched into one signature per transaction. */
   async function runSplit() {
     if (!address || !from || !to || !source || !dest || !route || !splitPlan?.ok || !splitQuote.data) return
     const leg = route.legs[0]
@@ -1647,45 +1684,136 @@ export default function Bridge() {
     if (!/^0x[0-9a-fA-F]{40}$/.test(effectiveRecipient)) return notify('Recipient is not a valid EVM address.', 'error')
     if (amountIn <= 0n) return notify('Enter an amount.', 'error')
     if (insufficient) return notify(`Not enough ${source.symbol} on ${from.short}.`, 'error')
+    const spokePool = ACROSS_SPOKE_POOLS[leg.from]
+    if (!spokePool) return notify('Across has no verified SpokePool on this chain.', 'error')
 
     setSplitError(null)
     setBusy('split')
-    setSplitProgress({ done: 0, total: splitPlan.parts })
     const parts = splitPlan.parts
-    const chunks = splitPlan.chunks
-    const fillSec = splitQuote.data.fillSec
-    const groupId = `split-${Date.now()}`
-    let sent = 0
+    const allChunks = splitPlan.chunks
+    const doneBefore = splitDone
+    let doneCount = doneBefore
+    let batchesSent = 0
+    setSplitProgress({ done: doneBefore, total: parts })
+
     try {
       await ensureChain(fromId)
       const client = getPublicClient(wagmiConfig, { chainId: fromId as never })
       if (!client) throw new Error('No RPC for the source chain.')
+      const dstClient = getPublicClient(wagmiConfig, { chainId: toId as never })
       const wallet = await getWalletClient(wagmiConfig, { chainId: fromId as never })
       const sender = walletSender(wallet)
       const inTok = symbolOn(leg.from, leg.inToken)
       const sym = leg.isNative ? nativeSymbolOf(leg.from) : inTok.symbol
 
-      for (let i = splitDone; i < chunks.length; i++) {
-        setSplitProgress({ done: i, total: parts })
-        const res = await executeAcrossBridge({
-          fromChainId: leg.from,
-          toChainId: leg.to,
-          inputToken: leg.inToken,
-          outputToken: leg.outToken,
-          amount: chunks[i],
-          isNative: leg.isNative,
-          decimals: inTok.decimals,
-          symbol: sym,
-          depositor: address as Address,
-          recipient: effectiveRecipient as Address,
-          wallet: sender,
-          client,
-          onStep: () => {},
+      const remaining = allChunks.slice(doneBefore)
+      const block = await client.getBlock()
+      const perBatch = maxDepositsPerBatch(block.gasLimit)
+      const counts = batchCounts(remaining.length, perBatch)
+      const totalBatches = counts.length
+
+      // One quote per distinct chunk size; every deposit in the batch shares quote terms.
+      const unique = [...new Set(remaining.map((c) => c.toString()))].map((x) => BigInt(x))
+      const fetched = await Promise.all(
+        unique.map((chunk) =>
+          fetchAcrossFee({
+            fromId: leg.from,
+            toId: leg.to,
+            inputToken: leg.inToken,
+            outputToken: leg.outToken,
+            amount: chunk,
+            decimals: inTok.decimals,
+            symbol: sym,
+          }),
+        ),
+      )
+      const byAmount = new Map(fetched.map((q, i) => [unique[i].toString(), q]))
+
+      // ERC-20 input needs one approval for the remaining total; native ETH needs none (the
+      // SpokePool wraps each msg.value inside Multicall3.aggregate3Value).
+      if (!leg.isNative) {
+        const totalRemaining = remaining.reduce((a, c) => a + c, 0n)
+        const allowance = await erc20Allowance(client, leg.inToken, address as Address, spokePool)
+        if (allowance < totalRemaining) {
+          setSplitProgress({ done: doneBefore, total: parts, batch: 0, batches: totalBatches })
+          const approveData = encodeFunctionData({
+            abi: erc20Abi,
+            functionName: 'approve',
+            args: [spokePool, totalRemaining],
+          })
+          const approveTx = await prepareTx(client, from, {
+            to: leg.inToken,
+            data: approveData,
+            value: 0n,
+            account: address as Address,
+          })
+          const approveHash = await sender.sendTransaction(approveTx)
+          const approveRc = await client.waitForTransactionReceipt({ hash: approveHash })
+          if (approveRc.status !== 'success') throw new Error('Token approval reverted on the source chain.')
+        }
+      }
+
+      let chunkOffset = 0
+      for (let b = 0; b < counts.length; b++) {
+        const batchChunks = remaining.slice(chunkOffset, chunkOffset + counts[b])
+        chunkOffset += counts[b]
+        setSplitProgress({ done: doneCount, total: parts, batch: b + 1, batches: totalBatches })
+
+        const deposits = batchChunks.map((chunk) => {
+          const q = byAmount.get(chunk.toString())!
+          const built = buildAcrossDepositCalldata({
+            spokePool,
+            depositor: address as Address,
+            recipient: effectiveRecipient as Address,
+            inputToken: leg.inToken,
+            outputToken: leg.outToken,
+            inputAmount: chunk,
+            outputAmount: q.outputAmount,
+            destinationChainId: leg.to,
+            exclusiveRelayer: q.exclusiveRelayer,
+            quoteTimestamp: q.quoteTimestamp,
+            fillDeadline: q.fillDeadline,
+            exclusivityDeadline: q.exclusivityDeadline,
+            isNative: leg.isNative,
+          })
+          return { data: built.data, amount: chunk }
         })
-        sent++
-        setSplitDone(i + 1)
-        // The record is written only after the deposit has a real hash: a dismissed signature
-        // cannot leave a phantom pending bridge behind.
+        const batchTx = buildAcrossBatchTx({ isNative: leg.isNative, spokePool, deposits })
+        const batchOutput = batchChunks.reduce((a, c) => a + byAmount.get(c.toString())!.outputAmount, 0n)
+        const batchAmount = batchChunks.reduce((a, c) => a + c, 0n)
+
+        // Baseline is read immediately before the batch, because the destination balance is what
+        // proves delivery for a transaction carrying many deposits.
+        let baseline: bigint | null = null
+        if (dstClient) {
+          if (isNativeToken(dest)) {
+            baseline = await dstClient.getBalance({ address: effectiveRecipient as Address }).catch(() => null)
+          } else {
+            baseline = await dstClient
+              .readContract({
+                address: dest.address,
+                abi: erc20Abi,
+                functionName: 'balanceOf',
+                args: [effectiveRecipient as Address],
+              })
+              .then((v) => v as bigint)
+              .catch(() => null)
+          }
+        }
+        if (baseline == null) throw new Error('Could not read the destination balance before sending.')
+
+        const tx = await prepareTx(client, from, {
+          to: batchTx.to,
+          data: batchTx.data,
+          value: batchTx.value,
+          account: address as Address,
+        })
+        const hash = await sender.sendTransaction(tx)
+        const rc = await client.waitForTransactionReceipt({ hash })
+        if (rc.status !== 'success') throw new Error('The batched Across transaction reverted on the source chain.')
+        batchesSent++
+        doneCount += batchChunks.length
+
         const item = addActivity({
           kind: 'bridge',
           provider: 'across',
@@ -1694,57 +1822,67 @@ export default function Bridge() {
           owner: address,
           tokenIn: { symbol: source.symbol, address: source.address, decimals: source.decimals },
           tokenOut: { symbol: dest.symbol, address: dest.address, decimals: dest.decimals },
-          amountIn: fmt(chunks[i], inTok.decimals, 6),
-          amountOut: fmt(res.outputAmount, dest.decimals, 6),
+          amountIn: fmt(batchAmount, inTok.decimals, 6),
+          amountOut: fmt(batchOutput, dest.decimals, 6),
           status: 'pending',
           meta: {
             routeType: 'direct',
-            routeLabel: `Across v3 split ${i + 1}/${parts}`,
-            txCount: 1,
+            routeLabel: `Across v3 split ${b + 1}/${totalBatches}`,
+            txCount: batchChunks.length,
             recipient: effectiveRecipient,
-            etaMs: 20000,
-            splitIndex: i + 1,
+            etaMs: 60000,
+            acrossBatch: true,
+            baseline: baseline.toString(),
+            expectedOut: batchOutput.toString(),
+            batchDeposits: batchChunks.length,
+            splitIndex: doneCount,
             splitTotal: parts,
-            splitGroup: groupId,
           },
           steps: [
             {
               key: 'leg0',
-              label: `Across split ${i + 1}/${parts}: ${fromShort} → ${toShort}`,
+              label: `Across split ${b + 1}/${totalBatches}: ${fromShort} → ${toShort} · ${batchChunks.length} deposits`,
               status: 'done',
               chainId: leg.from,
-              hash: res.depositHash,
+              hash,
             },
             {
               key: 'arrive0',
-              label: `Relayer fill ${i + 1}/${parts} on ${toShort}`,
+              label: `Relayer fills ${b + 1}/${totalBatches} on ${toShort}`,
               status: 'active',
               chainId: leg.to,
-              note: 'Waiting for Across relayer to fill the intent.',
+              note: `Waiting for the Across relayer to fill ${batchChunks.length} deposits.`,
             },
           ],
         })
-        startAcrossTracking(item.id, {
+        setSplitDone(doneCount)
+        startAcrossBatchTracking(item.id, {
           onDone: (st) =>
             notify(
               st === 'complete'
-                ? `Split bridge ${i + 1}/${parts} filled on ${toShort}.`
-                : `Split bridge ${i + 1}/${parts} expired before fill.`,
+                ? `Split batch ${b + 1}/${totalBatches} filled on ${toShort}.`
+                : `Split batch ${b + 1}/${totalBatches} expired before fill.`,
               st === 'complete' ? 'success' : 'error',
             ),
         })
-        setSplitProgress({ done: i + 1, total: parts })
+        setSplitProgress({ done: doneCount, total: parts, batch: b + 1, batches: totalBatches })
       }
 
       sourceBalance.refetch()
-      notify(`${sent} Across bridges submitted. Each fills in about ${Math.max(10, fillSec)}–30 seconds.`, 'success')
+      notify(
+        `${remaining.length} Across deposits sent in ${totalBatches} transaction${totalBatches === 1 ? '' : 's'}. Each deposit fills independently.`,
+        'success',
+      )
       setAmount('')
       setSplitDone(0)
       setSplitError(null)
       setSplitOpen(false)
     } catch (e) {
       const d = decodeTxError(e, chainId)
-      const msg = splitDone > 0 ? `Stopped after ${splitDone} of ${parts} bridges: ${d.title}. ${d.detail}` : `${d.title}: ${d.detail}`
+      const msg =
+        doneCount > doneBefore
+          ? `Stopped after ${batchesSent} transaction${batchesSent === 1 ? '' : 's'} (${doneCount - doneBefore} deposits): ${d.title}. ${d.detail}`
+          : `${d.title}: ${d.detail}`
       setSplitError(msg)
       notify(msg, 'error')
       sourceBalance.refetch()
@@ -1752,6 +1890,26 @@ export default function Bridge() {
       setBusy(null)
       setSplitProgress(null)
     }
+  }
+
+  /** Cancel from an impractical split lands on the route that can actually move the amount. */
+  function switchToAlternative() {
+    if (alternativeIdx < 0) return false
+    const picked = routes[alternativeIdx]
+    if (!picked) return false
+    setManualProvider(routeProvider(picked))
+    setRouteIdx(alternativeIdx)
+    lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
+    setSplitOpen(false)
+    return true
+  }
+
+  function closeSplit() {
+    if (busy === 'split') return
+    if (splitPlan?.ok && splitPlan.parts > IMPRACTICAL_SPLIT_PARTS) {
+      if (switchToAlternative()) return
+    }
+    setSplitOpen(false)
   }
 
   const hasRoute = Boolean(route) && Boolean(dest)
@@ -2322,7 +2480,11 @@ export default function Bridge() {
                       : route.legs.some((l) => l.kind === 'arbitrum')
                       ? '≈1–10 min (retryable ticket)'
                       : route.legs.some((l) => l.kind === 'across')
-                        ? '≈10–30s (Across relayer)'
+                        ? overFastCap && splitPlan?.ok
+                          ? splitImpractical
+                            ? 'fills depend on relayer liquidity'
+                            : '≈10–30s (batched fills)'
+                          : '≈10–30s (Across relayer)'
                         : route.legs.some((l) => l.kind === 'portal')
                           ? '≈3–15 min per deposit'
                           : route.legs.some((l) => l.kind === 'cctp')
@@ -2346,84 +2508,7 @@ export default function Bridge() {
                     value={`${fmt(selectedCap.maxDeposit, selectedCapDecimals, 6)} ${selectedCapSymbol}`}
                   />
                 )}
-                {overFastCap && (
-                  <div
-                    className={`mt-3 rounded-lg border px-3 py-2.5 ${
-                      canSplit ? 'border-accent/35 bg-accent/8' : 'border-warn/35 bg-warn/8'
-                    }`}
-                  >
-                    {canSplit ? (
-                      <>
-                        <div className="text-[12px] font-medium text-t1">
-                          Fast split · {splitPlan?.parts} bridges
-                        </div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-t2">
-                          {`${amount} ${source?.symbol ?? ''} is above the fast relayer limit of ${fmt(
-                            selectedCap?.maxDeposit ?? 0n,
-                            selectedCapDecimals,
-                            6,
-                          )} ${selectedCapSymbol}. It will be sent as ${splitPlan?.parts} separate Across bridges of ${fmt(
-                            splitQuote.data?.chunks[0] ?? selectedChunkCap,
-                            selectedCapDecimals,
-                            6,
-                          )} ${selectedCapSymbol} each. You sign ${splitPlan?.parts} transactions.`}
-                        </p>
-                        {splitQuote.data ? (
-                          <div className="mt-1 text-[11px] leading-relaxed text-t2">
-                            {`Total fee ${fmt(splitQuote.data.totalFee, selectedCapDecimals, 6)} ${selectedCapSymbol} · You receive ${fmt(
-                              splitQuote.data.totalOut,
-                              dest?.decimals ?? 18,
-                              6,
-                            )} ${dest?.symbol ?? ''} · about ${waitLabel(splitEta)}`}
-                          </div>
-                        ) : splitQuote.isError ? (
-                          <p className="mt-1 text-[11px] text-neg">
-                            {splitQuote.error instanceof Error
-                              ? splitQuote.error.message
-                              : 'The split could not be quoted right now.'}
-                          </p>
-                        ) : (
-                          <p className="mt-1 text-[11px] text-t3">Checking fees for the split…</p>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-[12px] font-medium text-warn">Above the fast-route limit</div>
-                        <p className="mt-1 text-[11px] leading-relaxed text-t2">
-                          {splitPlan?.reason === 'too_many_parts'
-                            ? `${amount} ${source?.symbol ?? ''} would need ${splitPlan.parts} signatures at ${fmt(
-                                selectedChunkCap,
-                                selectedCapDecimals,
-                                6,
-                              )} ${selectedCapSymbol} per bridge. That is not practical; ${
-                                alternativeIdx >= 0 ? 'use a slower route with full liquidity.' : 'reduce the amount; no other route covers this pair.'
-                              }`
-                            : `The fast route accepts at most ${fmt(
-                                selectedCap?.maxDeposit ?? 0n,
-                                selectedCapDecimals,
-                                6,
-                              )} ${selectedCapSymbol} right now. Pick another route or reduce the amount.`}
-                        </p>
-                        {alternativeIdx >= 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const picked = routes[alternativeIdx]
-                              if (!picked) return
-                              setManualProvider(routeProvider(picked))
-                              setRouteIdx(alternativeIdx)
-                              lastSelection.setBridgeRoute({ pair: pairKey, provider: routeProvider(picked) })
-                            }}
-                            className="mt-2 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1.5 text-[11px] font-medium text-accent transition-colors hover:bg-accent/15"
-                          >
-                            {`Use ${routeShortName(routes[alternativeIdx].legs, alternativeIdx)} instead`}
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-                {estimate.data?.failed && !overFastCap && <p className="mt-2 text-[11px] text-neg">{estimate.data.failed}</p>}
+                {estimate.data?.failed && !canSplit && <p className="mt-2 text-[11px] text-neg">{estimate.data.failed}</p>}
                 {estimate.isError && (
                   <p className="mt-2 text-[11px] text-neg">
                     {estimate.error instanceof Error
@@ -2570,38 +2655,71 @@ export default function Bridge() {
 
       <Modal
         open={splitOpen && Boolean(splitPlan?.ok && splitQuote.data)}
-        onClose={() => {
-          if (busy !== 'split') setSplitOpen(false)
-        }}
+        onClose={closeSplit}
         title={splitDone > 0 ? `Continue split · ${splitRemainingParts} left` : `Split into ${splitPlan?.parts ?? 0} bridges?`}
-        width="max-w-[440px]"
+        width="max-w-[460px]"
       >
         {splitPlan?.ok && splitQuote.data && (
           <div className="space-y-4 px-5 py-5">
-            <div className="flex items-start gap-2.5 rounded-lg border border-accent/30 bg-accent/8 px-3 py-3">
-              <Info size={15} className="mt-0.5 shrink-0 text-accent" />
-              <p className="text-[12px] leading-relaxed text-t2">
-                {`The fast Across relayer currently accepts ${fmt(
-                  selectedCap?.maxDeposit ?? 0n,
-                  selectedCapDecimals,
-                  6,
-                )} ${selectedCapSymbol} per bridge. Your ${amount} ${source?.symbol ?? ''} will be sent as ${splitPlan.parts} separate Across bridges so it can stay fast.`}
-              </p>
-            </div>
+            {splitImpractical ? (
+              <div className="rounded-lg border border-warn/35 bg-warn/8 px-3 py-3">
+                <div className="text-[12px] font-semibold text-t1">This split is not practical</div>
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-t2">
+                  {`${splitPlan.parts} Across deposits fit in ${splitQuote.data.batchTotal} transaction${
+                    splitQuote.data.batchTotal === 1 ? '' : 's'
+                  }, so you sign ${splitWalletTxs} time${
+                    splitWalletTxs === 1 ? '' : 's'
+                  } instead of ${splitPlan.parts} times. But the fast relayer only has ${fmt(
+                    selectedCap?.maxDeposit ?? 0n,
+                    selectedCapDecimals,
+                    6,
+                  )} ${selectedCapSymbol} liquidity at a time: filling ${splitPlan.parts} deposits can take much longer or expire.`}
+                </p>
+                {alternativeRoute && (
+                  <p className="mt-1.5 text-[11.5px] leading-relaxed text-t2">
+                    {`${alternativeName} can move the full ${amount} ${source?.symbol ?? ''} in one bridge with one signature (${routeHint(
+                      alternativeRoute.legs,
+                    )}).`}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-lg border border-accent/30 bg-accent/8 px-3 py-3">
+                <Info size={15} className="mt-0.5 shrink-0 text-accent" />
+                <p className="text-[12px] leading-relaxed text-t2">
+                  {`The fast Across relayer currently accepts ${fmt(
+                    selectedCap?.maxDeposit ?? 0n,
+                    selectedCapDecimals,
+                    6,
+                  )} ${selectedCapSymbol} per bridge. Your ${amount} ${source?.symbol ?? ''} will be sent as ${splitPlan.parts} Across deposits in ${splitQuote.data.batchTotal} transaction${
+                    splitQuote.data.batchTotal === 1 ? '' : 's'
+                  }.`}
+                </p>
+              </div>
+            )}
 
             <div className="space-y-2 rounded-lg border border-line bg-ink-850 px-3 py-3 text-[12px]">
               <div className="flex justify-between gap-4">
-                <span className="text-t3">Per bridge</span>
+                <span className="text-t3">Per deposit</span>
                 <span className="mono text-t1">
                   {fmt(splitQuote.data.chunks[0] ?? 0n, selectedCapDecimals, 6)} {selectedCapSymbol}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
-                <span className="text-t3">Wallet signatures</span>
+                <span className="text-t3">Across deposits</span>
                 <span className="mono text-t1">
                   {splitDone > 0
                     ? `${splitRemainingParts} remaining of ${splitPlan.parts}`
-                    : `${splitPlan.parts} separate transactions`}
+                    : String(splitPlan.parts)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-4">
+                <span className="text-t3">Wallet transactions</span>
+                <span className="mono text-t1">
+                  {splitDone > 0
+                    ? `${splitRemainingBatches} remaining batch${splitRemainingBatches === 1 ? '' : 'es'}`
+                    : `${splitQuote.data.batchTotal} batch transaction${splitQuote.data.batchTotal === 1 ? '' : 's'}`}
+                  {splitQuote.data.needsApproval && splitDone === 0 ? ' + 1 approval' : ''}
                 </span>
               </div>
               <div className="flex justify-between gap-4">
@@ -2621,13 +2739,21 @@ export default function Bridge() {
               <div className="flex justify-between gap-4">
                 <span className="text-t3">Estimated total time</span>
                 <span className="mono text-t1">
-                  about {waitLabel(splitDone > 0 ? splitRemainingEta : splitEta)}
+                  {splitImpractical
+                    ? 'depends on relayer refills'
+                    : `about ${waitLabel(splitDone > 0 ? splitRemainingEta : splitEta)}`}
                 </span>
               </div>
             </div>
 
             <p className="text-[11.5px] leading-relaxed text-t3">
-              {`Across fills each bridge independently. Each one needs its own signature in your wallet; if you cancel one, the remaining bridges are not sent. ${splitPlan.parts > 1 ? `Allow about ${waitLabel(splitDone > 0 ? splitRemainingEta : splitEta)} for ${splitDone > 0 ? 'the remaining bridges' : `all ${splitPlan.parts}`} to complete.` : ''}`}
+              {splitQuote.data.batchTotal === 1
+                ? splitNeedsApprovalNow
+                  ? `You approve ${source?.symbol ?? 'the token'} once, then all ${splitPlan.parts} deposits are sent atomically in one transaction. They fill independently; cancelling stops everything.`
+                  : `All ${splitPlan.parts} deposits are sent atomically in one wallet signature. They fill independently; cancelling stops everything.`
+                : `${splitPlan.parts} deposits are sent in ${splitQuote.data.batchTotal} batch transactions${
+                    splitNeedsApprovalNow ? ' plus one token approval' : ''
+                  }. Each batch fills independently; cancelling stops the remaining batches.`}
             </p>
 
             {(splitProgress || splitError) && (
@@ -2637,7 +2763,11 @@ export default function Bridge() {
                 }`}
               >
                 {splitError ??
-                  `Signing bridge ${(splitProgress?.done ?? 0) + 1} of ${splitProgress?.total ?? splitPlan.parts}…`}
+                  (splitProgress?.batch === 0
+                    ? `Approving ${source?.symbol ?? 'token'} for the split…`
+                    : `Sending batch ${splitProgress?.batch ?? 1} of ${splitProgress?.batches ?? splitQuote.data.batchTotal} · ${
+                        splitProgress?.done ?? 0
+                      } of ${splitProgress?.total ?? splitPlan.parts} deposits done…`)}
               </div>
             )}
 
@@ -2647,9 +2777,12 @@ export default function Bridge() {
                 variant="secondary"
                 className="h-11"
                 disabled={busy === 'split'}
-                onClick={() => setSplitOpen(false)}
+                onClick={() => {
+                  if (splitImpractical && alternativeRoute) switchToAlternative()
+                  else setSplitOpen(false)
+                }}
               >
-                Cancel
+                {splitImpractical && alternativeRoute ? `Use ${alternativeName} instead` : 'Cancel'}
               </Button>
               <Button
                 full
@@ -2659,12 +2792,14 @@ export default function Bridge() {
                 onClick={() => void runSplit()}
               >
                 {busy === 'split'
-                  ? 'Signing…'
-                  : splitDone > 0
-                    ? `Sign ${Math.max(1, splitPlan.parts - splitDone)} remaining`
-                    : splitError
-                      ? `Retry ${splitPlan.parts} bridges`
-                      : `Sign ${splitPlan.parts} bridges`}
+                  ? splitProgress?.batch === 0
+                    ? 'Approving…'
+                    : 'Sending…'
+                  : splitWalletTxs === 1
+                    ? splitDone > 0
+                      ? `Sign once & send ${splitRemainingParts} remaining`
+                      : `Sign once & send ${splitPlan.parts} deposits`
+                    : `${splitWalletTxs} signatures · send ${splitDone > 0 ? splitRemainingParts : splitPlan.parts} deposits`}
               </Button>
             </div>
           </div>

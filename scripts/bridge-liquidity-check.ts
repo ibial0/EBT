@@ -1,7 +1,7 @@
 /**
  * Bridge liquidity / split checks. Run: npm run test:liquidity
  */
-import { pickAutoRoute, planSplit, splitEtaMs, MAX_SPLIT_TXS } from '../src/lib/bridgeLiquidity'
+import { pickAutoRoute, planSplit, splitEtaMs, batchCounts, maxDepositsPerBatch } from '../src/lib/bridgeLiquidity'
 
 let pass = 0
 let fail = 0
@@ -14,22 +14,28 @@ const J = (x: unknown) => JSON.stringify(x, (_k, v) => (typeof v === 'bigint' ? 
 const E = (n: number) => BigInt(Math.round(n * 1e6)) * 10n ** 12n
 
 // Fast route's cap is real: 0.02 ETH over a 0.005 cap splits into 4 bounded bridges.
-let plan = planSplit(E(0.02), E(0.005), E(0.0000038), MAX_SPLIT_TXS)
+let plan = planSplit(E(0.02), E(0.005), E(0.0000038))
 check('0.02 over 0.005 cap plans 4 parts', plan.ok && plan.parts === 4 && plan.chunks.length === 4, J(plan))
 check('every chunk stays inside the cap and above the min', plan.ok && plan.chunks.every((c) => c <= E(0.005) && c >= E(0.0000038)), J(plan.chunks))
 check('chunks sum back to the amount', plan.ok && plan.chunks.reduce((a, b) => a + b, 0n) === E(0.02), J(plan.chunks))
 
-// 7.2 ETH at 0.005 per bridge would need 1,440 signatures: refuse to call that a feature.
-plan = planSplit(E(7.2), E(0.005), E(0.0000038), MAX_SPLIT_TXS)
-check('7.2 ETH is refused as an impractical split', !plan.ok && plan.reason === 'too_many_parts' && plan.parts === 1440, J(plan))
+// 7.2 ETH at 0.005 per bridge is 1,440 deposits: supported (batched), not silently refused.
+plan = planSplit(E(7.2), E(0.005), E(0.0000038))
+check('7.2 ETH plans every deposit instead of refusing', plan.ok && plan.parts === 1440 && plan.chunks.length === 1440, J({ ok: plan.ok, parts: plan.parts }))
 
 // No cap means the fast route keeps the whole amount.
-plan = planSplit(E(7.2), E(7.2), 0n, MAX_SPLIT_TXS)
+plan = planSplit(E(7.2), E(7.2), 0n)
 check('amount within cap needs no split', !plan.ok && plan.reason === 'not_needed' && plan.parts === 1, J(plan))
 
 // Uneven amounts distribute the remainder instead of losing wei.
-plan = planSplit(10n, 4n, 1n, 10)
+plan = planSplit(10n, 4n, 1n)
 check('remainder is preserved', plan.ok && plan.chunks.reduce((a, b) => a + b, 0n) === 10n && plan.chunks.every((c) => c <= 4n), J(plan.chunks))
+
+// Batching: 197 deposits fit one Sepolia tx; 1,440 split into two; OP Sepolia's 40M block needs more.
+check('Sepolia 197 deposits fit one batch', maxDepositsPerBatch(200_000_000n) === 1000 && J(batchCounts(197, 1000)) === '[197]')
+check('Sepolia 1,440 deposits become two batches', J(batchCounts(1440, 1000)) === '[1000,440]')
+check('OP Sepolia 40M gas holds 200 deposits per batch', maxDepositsPerBatch(40_000_000n) === 200 && J(batchCounts(197, 200)) === '[197]')
+check('batch sizes always sum to the parts', batchCounts(1440, 200).reduce((a, b) => a + b, 0) === 1440)
 
 // Choose the fastest route that fits the amount.
 const routes = [
@@ -44,7 +50,7 @@ check('no fitting route still returns the fastest for an explanation', pickAutoR
 check('unknown cap is treated as eligible until probed', pickAutoRoute([{ speed: 0 }, { speed: 3, capMax: null }], E(0.02)) === 0)
 
 // ETA grows by one signature per extra bridge and never shrinks below the fill time.
-check('split ETA includes signing time', splitEtaMs(4, 10) === 56000 && splitEtaMs(1, 10) === 20000, String(splitEtaMs(4, 10)))
+check('split ETA counts batches, not deposits', splitEtaMs(1, 10) === 20000 && splitEtaMs(2, 10) === 32000 && splitEtaMs(1, 10, 1) === 32000, String(splitEtaMs(2, 10)))
 
 console.log(`\n=== ${pass}/${pass + fail} liquidity checks passed ===`)
 process.exit(fail ? 1 : 0)

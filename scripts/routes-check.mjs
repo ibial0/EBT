@@ -37286,6 +37286,10 @@ function acrossRouteAvailable(fromId, toId, assetKind) {
     destToken: dest
   };
 }
+var multicall3Abi2 = parseAbi([
+  "function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])"
+]);
+var spokeMulticallAbi = parseAbi(["function multicall(bytes[] data) returns (bytes[] results)"]);
 
 // src/lib/stargate.ts
 var STARGATE_CHAINS = {

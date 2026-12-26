@@ -274,6 +274,52 @@ export async function fetchAcrossFee(params: {
   return quote
 }
 
+/** Canonical Multicall3, deployed at the same address on every supported testnet. */
+export const MULTICALL3: Address = '0xcA11bde05977b3631167028862bE2a173976CA11'
+
+const multicall3Abi = parseAbi([
+  'function aggregate3Value((address target, bool allowFailure, uint256 value, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[])',
+])
+const spokeMulticallAbi = parseAbi(['function multicall(bytes[] data) returns (bytes[] results)'])
+
+/**
+ * One transaction for many Across deposits.
+ * - Native ETH: Multicall3.aggregate3Value calls depositV3 once per chunk with its own value; the
+ *   SpokePool wraps each value into WETH and the relayer unwraps it on the destination. One signature.
+ * - ERC-20: SpokePool.multicall delegatecalls depositV3 per chunk so msg.sender stays the user (after
+ *   one approval for the total). One signature for the batch.
+ */
+export function buildAcrossBatchTx(params: {
+  isNative: boolean
+  spokePool: Address
+  deposits: Array<{ data: `0x${string}`; amount: bigint }>
+}): { to: Address; data: `0x${string}`; value: bigint } {
+  if (params.deposits.length === 0) throw new Error('No Across deposits in batch.')
+  if (params.isNative) {
+    const calls = params.deposits.map((d) => ({
+      target: params.spokePool,
+      allowFailure: false,
+      value: d.amount,
+      callData: d.data,
+    }))
+    const value = params.deposits.reduce((a, d) => a + d.amount, 0n)
+    return {
+      to: MULTICALL3,
+      data: encodeFunctionData({ abi: multicall3Abi, functionName: 'aggregate3Value', args: [calls] }),
+      value,
+    }
+  }
+  return {
+    to: params.spokePool,
+    data: encodeFunctionData({
+      abi: spokeMulticallAbi,
+      functionName: 'multicall',
+      args: [params.deposits.map((d) => d.data)],
+    }),
+    value: 0n,
+  }
+}
+
 export function buildAcrossDepositCalldata(params: {
   spokePool: Address
   depositor: Address
