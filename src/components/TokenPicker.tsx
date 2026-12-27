@@ -132,11 +132,13 @@ export function TokenPicker({
     setChainQuery('')
     const available = groups.map((g) => g.chain.id)
     setChainFilter(
-      initialPickerChain(
-        valueChainRef.current,
-        available,
-        rememberedChainFilters.get(filterKey) ?? 'all',
-      ),
+      !multiChain && available.length > 0
+        ? available[0]
+        : initialPickerChain(
+            valueChainRef.current,
+            available,
+            rememberedChainFilters.get(filterKey) ?? 'all',
+          ),
     )
     const t = setTimeout(() => inputRef.current?.focus(), 60)
     const onKey = (e: KeyboardEvent) => {
@@ -150,13 +152,13 @@ export function TokenPicker({
       document.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
     }
-  }, [open, filterKey])
+  }, [open, filterKey, multiChain])
 
   const needle = q.trim().toLowerCase()
   const visible = useMemo(
     () =>
       groups
-        .filter((g) => chainFilter === 'all' || g.chain.id === chainFilter)
+        .filter((g) => !multiChain || chainFilter === 'all' || g.chain.id === chainFilter)
         .map((g) => ({
           ...g,
           tokens: needle
@@ -166,7 +168,7 @@ export function TokenPicker({
             : g.tokens,
         }))
         .filter((g) => g.tokens.length > 0),
-    [groups, chainFilter, needle],
+    [groups, chainFilter, needle, multiChain],
   )
 
   const prices = useQuery({ queryKey: ['prices'], queryFn: loadPrices, staleTime: 10 * 60_000, retry: 1 })

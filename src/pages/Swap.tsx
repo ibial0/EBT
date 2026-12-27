@@ -38,6 +38,7 @@ import { decodeTxError } from '../lib/errors'
 import { fmt, safeParseUnits, pct, shortAddr } from '../lib/format'
 import { pairsForChain, poolsForChain } from '../config/pools'
 import { lastSelection } from '../lib/lastSelection'
+import { useSwapDefaultBalances } from '../lib/swapDefaults'
 import { ensureWalletChain, wagmiConfig } from '../lib/wallet'
 import { discoverNativePools, discoverV2Pair } from '../lib/poolDiscovery'
 import { walletSender } from '../lib/tx'
@@ -151,20 +152,70 @@ export default function Swap() {
   const pendingNonEvmPickRef = useRef<{ netId: NonEvmSwapId; role: 'in' | 'out'; assetId: string } | null>(null)
 
   const chainSupported = !isConnected || supportedSwap.has(chainId)
-  const [previewChain, setPreviewChain] = useState(lastSelection.swap()?.chainId ?? 11155111)
+  const savedSwapAtMount = useRef(lastSelection.swap())
+  const savedChainAtMount = savedSwapAtMount.current?.chainId
+  const [previewChain, setPreviewChain] = useState(() =>
+    savedChainAtMount && swapChains.some((c) => c.id === savedChainAtMount) ? savedChainAtMount : 11155111,
+  )
   // The chain the user picked wins; the wallet follows it (the UI already offers to switch).
   const swapChainId = previewChain
-  const syncedWalletChain = useRef(false)
+  const userPickedChainRef = useRef(false)
+  const [autoPending, setAutoPending] = useState(!savedSwapAtMount.current)
+  const lastWalletChainRef = useRef<number | null>(null)
+  const autoDefaults = useSwapDefaultBalances(swapChains, address, autoPending && !userPickedChainRef.current)
+
+  // Following a wallet-side network change is fine, but do not let an initial wallet connect
+  // overwrite the balance-based default chosen by the effect below.
   useEffect(() => {
-    if (!isConnected || !supportedSwap.has(chainId)) return
-    if (!syncedWalletChain.current) {
-      syncedWalletChain.current = true
-      // Keep the selection restored from this tab; only adopt the wallet chain on a fresh visit.
-      if (!lastSelection.swap()) setPreviewChain(chainId)
+    if (!isConnected) {
+      lastWalletChainRef.current = null
+      if (userPickedChainRef.current || savedSwapAtMount.current) return
+      setNonEvmMode(null)
+      setPreviewChain(11155111)
+      setAutoPending(true)
       return
     }
+    if (!supportedSwap.has(chainId)) return
+    const prev = lastWalletChainRef.current
+    lastWalletChainRef.current = chainId
+    if (prev === null) {
+      if (savedSwapAtMount.current || autoPending) return
+      setPreviewChain(chainId)
+      return
+    }
+    if (prev === chainId || autoPending) return
     setPreviewChain(chainId)
-  }, [chainId, isConnected])
+  }, [chainId, isConnected, supportedSwap, autoPending])
+
+  // Fresh visit: Sepolia while disconnected; once connected, the network holding the largest
+  // balance in actually swappable assets wins. A wallet's displayed-but-unswappable token (LINK
+  // on Sepolia with no pool) contributes zero here. A manual pick always overrides this.
+  useEffect(() => {
+    if (!autoPending || userPickedChainRef.current || !isConnected || !address) return
+    if (autoDefaults.hasRows && !autoDefaults.settled) return
+    let best: number | undefined
+    let bestUsd = 0
+    for (const c of swapChains) {
+      const usd = autoDefaults.scores.get(c.id) ?? 0
+      if (usd > bestUsd + 1e-9) {
+        bestUsd = usd
+        best = c.id
+      }
+    }
+    if (best == null) best = supportedSwap.has(chainId) ? chainId : 11155111
+    setAutoPending(false)
+    setPreviewChain((cur) => (cur === best ? cur : (best as number)))
+  }, [
+    autoPending,
+    isConnected,
+    address,
+    autoDefaults.hasRows,
+    autoDefaults.settled,
+    autoDefaults.scores,
+    swapChains,
+    chainId,
+    supportedSwap,
+  ])
   const [sellFocus, setSellFocus] = useState(false)
   const [tokenIn, setTokenIn] = useState<TokenCfg>(() => tokensForChain(11155111)[0])
   const [tokenOut, setTokenOut] = useState<TokenCfg>(() => tokensForChain(11155111)[1])
@@ -265,7 +316,6 @@ export default function Swap() {
     return [...evm, ...nonEvm]
   }, [nonEvmEntries, nonEvmBalancesBySynth])
 
-  const allPickerChains = useMemo(() => allSwapGroups.map((g) => g.chain), [allSwapGroups])
 
   const swapCardRef = useRef<HTMLDivElement>(null)
   const sideColRef = useRef<HTMLDivElement>(null)
@@ -820,6 +870,10 @@ export default function Swap() {
   const sellSymbol = isNonEvm ? nonEvmIn.symbol : tokenIn.symbol
   const buySymbol = isNonEvm ? nonEvmOut.symbol : tokenOut.symbol
   const canFillSell = isNonEvm ? Boolean(nonEvmWallet && nonEvmSellBalance != null) : Boolean(address && balanceIn.data != null)
+  /** The Swap picker is scoped to the network already chosen in the card header. */
+  const pickerGroups = allSwapGroups.filter((g) =>
+    isNonEvm ? Boolean(g.network) && g.chain.id === activeSynthId : !g.network && g.chain.id === swapChainId,
+  )
 
   return (
     <div className="space-y-5">
@@ -1219,8 +1273,8 @@ export default function Swap() {
         filterKey="swap-token"
         onClose={() => setPick(null)}
         title={pick === 'in' ? 'Sell token' : 'Buy token'}
-        groups={allSwapGroups}
-        chains={allPickerChains}
+        groups={pickerGroups}
+        multiChain={false}
         value={
           pick === 'in'
             ? { chainId: activeSynthId, address: isNonEvm ? nonEvmIn.assetId : tokenIn.address }
@@ -1304,14 +1358,19 @@ export default function Swap() {
         value={swapChainId}
         extraValue={nonEvmMode}
         onSelect={async (id) => {
+          userPickedChainRef.current = true
+          setAutoPending(false)
           setNonEvmMode(null)
+          // Show the chosen network immediately; the wallet switch is a follow-up and may be
+          // rejected or slow. A failed switch must not leave the selector stuck on the old chain.
+          setPreviewChain(id)
           if (isConnected && supportedSwap.has(id)) {
             try { await switchChainAsync({ chainId: id }) } catch {}
-          } else {
-            setPreviewChain(id)
           }
         }}
         onSelectExtra={(netId) => {
+          userPickedChainRef.current = true
+          setAutoPending(false)
           setNonEvmMode(netId as NonEvmSwapId)
         }}
         title="Swap network"
