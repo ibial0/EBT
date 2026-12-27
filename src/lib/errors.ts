@@ -4,6 +4,7 @@
  */
 import { BaseError, UserRejectedRequestError } from 'viem'
 import { getChain, nativeSymbol } from '../config/chains'
+import { WalletRpcError } from './walletHealth'
 
 export class AlreadyMintedError extends Error {
   constructor() {
@@ -32,6 +33,16 @@ export function decodeTxError(e: unknown, chainId?: number): DecodedError {
   const full = e instanceof BaseError ? e.message : raw
   const lower = `${raw} ${full}`.toLowerCase()
 
+  if (e instanceof WalletRpcError) {
+    const f = e.failure
+    return {
+      title: 'Wallet RPC unavailable',
+      detail: `${f.walletName} cannot reach ${f.chainName} through its own saved RPC.`,
+      hint: 'Open the RPC fix guide and paste the working RPC URL into the wallet, then retry.',
+      raw,
+      kind: 'rpc',
+    }
+  }
   if (e instanceof UserRejectedRequestError || /user rejected|user denied|rejected the request/.test(lower)) {
     return { title: 'Signature rejected', detail: 'You cancelled the request in your wallet.', raw, kind: 'rejected' }
   }

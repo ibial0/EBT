@@ -29,6 +29,7 @@ import {
 import { usePortfolioPrefetch } from '../lib/portfolio'
 import { NotificationBell } from './NotificationBell'
 import { GlobalWalletModal, nonEvmLogoSrc } from './MultiWalletModal'
+import { WalletRpcDialog } from './WalletRpcDialog'
 import { toggleTheme, useTheme } from '../lib/theme'
 
 const NAV = [
@@ -209,6 +210,7 @@ export function Layout() {
         ))}
       </nav>
       <GlobalWalletModal />
+      <WalletRpcDialog />
     </div>
   )
 }
