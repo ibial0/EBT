@@ -96,7 +96,7 @@
     }
   ],
   "functions": {
-    "api/mcp.ts": {
+    "api/mcp.js": {
       "maxDuration": 60,
       "memory": 1024
     }

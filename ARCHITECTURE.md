@@ -90,7 +90,7 @@ Because the record lives in `localStorage`, closing the tab does not lose the tr
 ## Serverless extensions (Auto-Sweep and MCP)
 
 ```
-agents ──Streamable HTTP──▶ api/mcp.ts (Vercel function, stateless)
+agents ──Streamable HTTP──▶ api/mcp.js (Vercel function, stateless; bundled from server/mcp.ts)
                                 └─ src/lib/mcpEngine.ts → routes.ts / uniswap.ts / dexV2.ts / across.ts / cctp.ts / autoSweepCore.ts
                                 └─ returns unsigned transactions only (no key, no signing, testnet-only)
 
@@ -98,7 +98,7 @@ EbtAutoSweep.sol (immutable, no admin) on Sepolia, Base Sepolia, Arbitrum Sepoli
 GitHub Actions keeper (every ~5 min) ──sweep(source, token)──▶ destination configured by source
 ```
 
-- `api/mcp.ts` + `src/lib/mcpEngine.ts` expose EBT's existing route, quote and calldata builders to AI
+- `server/mcp.ts` + `src/lib/mcpEngine.ts` expose EBT's existing route, quote and calldata builders to AI
   agents. The function has no database and no signing key; every write-shaped tool returns
   `{to,data,value,gas...}` for the agent's wallet. `docs/MCP.md` is the tool and client reference.
 - Auto-Sweep's contract (`contracts/EbtAutoSweep.sol`, addresses in `src/config/autoSweep.ts`)

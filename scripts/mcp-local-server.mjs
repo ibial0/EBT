@@ -1,9 +1,9 @@
 /**
  * Local runner for the EBT MCP function (development / tests only).
- * `npm run mcp:dev` bundles api/mcp.ts to scripts/.mcp-api.mjs and starts this loopback server.
+ * `npm run mcp:dev` runs the bundled api/mcp.js and starts this loopback server.
  */
 import http from 'node:http'
-import handler from './.mcp-api.mjs'
+import handler from '../api/mcp.js'
 
 const PORT = Number(process.env.MCP_PORT || 8792)
 const server = http.createServer(async (req, res) => {

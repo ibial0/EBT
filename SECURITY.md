@@ -27,7 +27,7 @@ In scope:
 
 - the static site and its build output (`src/`, `index.html`, `vite.config.ts`, `vercel.json`),
 - client-side handling of wallet connection, transaction building and signing requests,
-- the MCP function (`api/mcp.ts`, `src/lib/mcpEngine.ts`) and Auto-Sweep contract/keeper
+- the MCP function (`server/mcp.ts`, `src/lib/mcpEngine.ts`) and Auto-Sweep contract/keeper
   (`contracts/EbtAutoSweep.sol`, `scripts/auto-sweep-keeper.ts`, `.github/workflows/auto-sweep.yml`),
 - anything that could make a visitor sign a transaction they did not intend.
 

@@ -14,7 +14,7 @@ EBT exposes its testnet route, quote and calldata engine to AI agents through a 
 
 The server wraps the same functions the website uses (`src/lib/routes.ts`, `uniswap.ts`,
 `dexV2.ts`, `across.ts`, `cctp.ts`, `autoSweepCore.ts`), so quotes and calldata are produced by one
-engine, not a second implementation. MCP code lives in `api/mcp.ts` and `src/lib/mcpEngine.ts`.
+engine, not a second implementation. MCP code lives in `server/mcp.ts` (bundled to `api/mcp.js`) and `src/lib/mcpEngine.ts`.
 
 ## Connect a client
 
@@ -149,7 +149,7 @@ mutate state or move funds by themselves.
 
 ```bash
 npm install
-npm run mcp:dev                      # builds api/mcp.ts and serves http://127.0.0.1:8792/
+npm run mcp:dev                      # builds server/mcp.ts and serves http://127.0.0.1:8792/
 MCP_URL=http://127.0.0.1:8792/ npm run -s test:mcp
 ```
 
