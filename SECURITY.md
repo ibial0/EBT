@@ -1,8 +1,12 @@
 # Security policy
 
-EBT is a **testnet-only** bridge and swap console. It has no backend, no database and no
-custody: every transaction is signed by the visitor's own wallet, and the only state it keeps
-lives in that browser's `localStorage`.
+EBT is a **testnet-only** bridge and swap console. It has no database and no custody: every
+transaction is signed by the visitor's own wallet, and the web app keeps its state in that
+browser's `localStorage`. Two additive serverless pieces support automation: the stateless
+`/api/mcp` function (reads, quotes, unsigned calldata only; no keys) and the GitHub Actions
+Auto-Sweep keeper for immutable per-chain `EbtAutoSweep` contracts (a testnet-only gas key in a
+GitHub Actions secret can trigger permissionless sweeps that only pay the source-configured
+destination).
 
 ## Reporting a vulnerability
 
@@ -23,6 +27,8 @@ In scope:
 
 - the static site and its build output (`src/`, `index.html`, `vite.config.ts`, `vercel.json`),
 - client-side handling of wallet connection, transaction building and signing requests,
+- the MCP function (`api/mcp.ts`, `src/lib/mcpEngine.ts`) and Auto-Sweep contract/keeper
+  (`contracts/EbtAutoSweep.sol`, `scripts/auto-sweep-keeper.ts`, `.github/workflows/auto-sweep.yml`),
 - anything that could make a visitor sign a transaction they did not intend.
 
 Out of scope:
@@ -35,9 +41,12 @@ Out of scope:
 ## Secrets
 
 The repository must never contain a private key, seed phrase, API key or paid RPC URL. Local
-wallets used for manual testing live in `.test-wallet.json`, which is git-ignored, and the test
-signer only ever reads it from disk at runtime. If you believe a secret was committed, report
-it privately and rotate it rather than opening a PR that repeats the value.
+wallets used for manual testing live in `.test-wallet.json` and `.env.local`, both git-ignored, and
+the test signer only reads them from disk at runtime. The Auto-Sweep keeper is a newly generated
+testnet-only gas wallet whose private key lives only in the `EBT_KEEPER_KEY` GitHub Actions secret;
+it has no ability to change a destination, and the contract would reject any sweep to any other
+recipient. The MCP server holds no signing key at all. If you believe a secret was committed,
+report it privately and rotate it rather than opening a PR that repeats the value.
 
 ## Dependency advisories
 
@@ -89,3 +98,6 @@ thirteen findings that were fixed rather than documented away:
 - No third-party analytics, no remote fonts or scripts, no inline event handlers.
 - Chain, token and bridge metadata are static local data; nothing is rendered as HTML.
 - Every write goes through the wallet: the app never holds keys and never signs on its own.
+- MCP tools return unsigned transactions only; they expose no signing, broadcasting or key input.
+- Auto-Sweep has no admin, no upgrade path and no arbitrary call; only the source wallet can set its
+  destination or pause state, and the keeper can only trigger sweeps to that fixed destination.

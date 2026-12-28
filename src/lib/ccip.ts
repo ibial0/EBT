@@ -40,6 +40,28 @@ export function ccipMessage(token: Address, amount: bigint, recipient: Address) 
   }
 }
 
+/** Exact calldata for ccipSend; value must equal the live getFee quote. */
+export function buildCcipSendCalldata(params: {
+  fromId: number
+  toId: number
+  token: Address
+  amount: bigint
+  recipient: Address
+}): { to: Address; data: `0x${string}` } {
+  const from = ccipFor(params.fromId)
+  const to = ccipFor(params.toId)
+  if (!from || !to) throw new Error('CCIP is not configured for this pair of chains.')
+  if (!ccipLane(params.fromId, params.toId)) throw new Error('Chainlink CCIP has no CCIP-BnM lane for this direction.')
+  return {
+    to: from.router,
+    data: encodeFunctionData({
+      abi: routerAbi,
+      functionName: 'ccipSend',
+      args: [to.selector, ccipMessage(params.token, params.amount, params.recipient)],
+    }),
+  }
+}
+
 export async function quoteCcipFee(
   client: PublicClient,
   fromId: number,
@@ -127,13 +149,16 @@ export async function executeCcipBridge(p: {
   p.onStep('send', 'active')
   let sendHash: `0x${string}`
   try {
+    const built = buildCcipSendCalldata({
+      fromId: p.fromChainId,
+      toId: p.toChainId,
+      token: p.token,
+      amount: p.amount,
+      recipient: p.recipient,
+    })
     const tx = await prepareTx(p.client, chain, {
-      to: fromCfg.router,
-      data: encodeFunctionData({
-        abi: routerAbi,
-        functionName: 'ccipSend',
-        args: [toCfg.selector, ccipMessage(p.token, p.amount, p.recipient)],
-      }),
+      to: built.to,
+      data: built.data,
       value: fee,
       account: p.recipient,
     })

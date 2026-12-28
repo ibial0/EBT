@@ -3,7 +3,10 @@
 ## Shape
 
 Static SPA (Vite + React + TypeScript) talking directly to public testnet RPCs, Circle's sandbox
-Iris API, and the user's injected wallet. **No backend, no database, no server-side secrets.**
+Iris API, and the user's injected wallet. **No database and no custody in the web app.** Two
+additive serverless pieces support automation without holding user keys: the stateless `/api/mcp`
+function (reads, quotes, unsigned calldata only) and the GitHub Actions Auto-Sweep keeper for
+immutable per-chain AutoSweep contracts. See "Serverless extensions" at the end.
 
 ```
         ┌──────────────────────────── EBT (browser) ────────────────────────────┐
@@ -83,3 +86,31 @@ Because the record lives in `localStorage`, closing the tab does not lose the tr
 | Attestation slow | timeline says "pending" with the real status text, never a fake countdown |
 | Wallet rejects | toast "You rejected the request in your wallet" |
 | Destination tx reverts | step marked failed, record kept for inspection |
+
+## Serverless extensions (Auto-Sweep and MCP)
+
+```
+agents ──Streamable HTTP──▶ api/mcp.ts (Vercel function, stateless)
+                                └─ src/lib/mcpEngine.ts → routes.ts / uniswap.ts / dexV2.ts / across.ts / cctp.ts / autoSweepCore.ts
+                                └─ returns unsigned transactions only (no key, no signing, testnet-only)
+
+EbtAutoSweep.sol (immutable, no admin) on Sepolia, Base Sepolia, Arbitrum Sepolia
+GitHub Actions keeper (every ~5 min) ──sweep(source, token)──▶ destination configured by source
+```
+
+- `api/mcp.ts` + `src/lib/mcpEngine.ts` expose EBT's existing route, quote and calldata builders to AI
+  agents. The function has no database and no signing key; every write-shaped tool returns
+  `{to,data,value,gas...}` for the agent's wallet. `docs/MCP.md` is the tool and client reference.
+- Auto-Sweep's contract (`contracts/EbtAutoSweep.sol`, addresses in `src/config/autoSweep.ts`)
+  stores one destination and one on-chain `active` flag per source. `sweep(source, token)` is
+  permissionless and can only transfer the source's balance to that configured destination; there
+  is no owner, upgrade path or arbitrary call. Only the source can configure its destination or
+  pause/resume. ERC-20 only; approvals are max-allowance and revocable.
+- `.github/workflows/auto-sweep.yml` runs `scripts/auto-sweep-keeper.ts` with a testnet-only gas key
+  from the `EBT_KEEPER_KEY` GitHub Actions secret. The keeper scans configured sources and calls
+  `sweep` for registry tokens with both balance and allowance. Because `sweep` is permissionless,
+  the keeper is an availability convenience, not a trust assumption; the Settings "Sweep now"
+  button and MCP `ebt_auto_sweep_prepare` build the same call.
+- The Settings Auto-Sweep card (`src/components/AutoSweepPanel.tsx`) reads on-chain config,
+  balances, allowances and `Swept` events, and builds setup/pause/resume/approve/revoke/sweep
+  transactions through `src/lib/autoSweepCore.ts`.

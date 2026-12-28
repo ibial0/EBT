@@ -60,6 +60,7 @@ export function buildSwapCalldata(params: {
   amountIn: bigint
   amountOutMinimum: bigint
   fee: number
+  recipient?: Address
 }): { to: Address; data: `0x${string}`; value: bigint } {
   const chain = assertSwapRoute(params.chain.id)
   const router = chain.uniswap!.router02
@@ -71,7 +72,8 @@ export function buildSwapCalldata(params: {
   const wrappedIn = (params.tokenIn.address ?? weth) as Address
   const wrappedOut = (params.tokenOut.address ?? weth) as Address
 
-  const recipient = nativeOut ? ADDRESS_THIS : params.account
+  const payout = params.recipient ?? params.account
+  const recipient = nativeOut ? ADDRESS_THIS : payout
   const isV1 = chain.uniswap!.kind === 'v1'
   if (isV1 && (nativeIn || nativeOut)) {
     throw new Error(`${chain.name} swap router has no native-token path. Use the ERC-20 USDC interface there.`)
@@ -119,7 +121,7 @@ export function buildSwapCalldata(params: {
       encodeFunctionData({
         abi: swapRouter02Abi,
         functionName: 'unwrapWETH9',
-        args: [params.amountOutMinimum, params.account],
+        args: [params.amountOutMinimum, payout],
       }),
     )
 

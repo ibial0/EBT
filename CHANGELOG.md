@@ -10,6 +10,18 @@ Every commit in this repository, grouped by change type. Generated from the actu
 
 ---
 
+## 2026-12-28
+
+### Added
+- **Auto-Sweep** in Settings: fixed-destination ERC-20 sweeper with on-chain pause/resume, per-token revocable max approvals, live sweep history, and a ~5 minute GitHub Actions keeper. Contracts deployed on Ethereum Sepolia (`0x1d4007076525cbe9c6caee749508c90e5b5f3914`), Base Sepolia (`0x1f97408210984cb7ae162316d4235b84567fc7e4`) and Arbitrum Sepolia (`0xe1b6502e95ce548e2a0e45ed06abb22a9d1b4caf`).
+- **Remote MCP server** at `/api/mcp` (Streamable HTTP, stateless): eight tools for network/token discovery, balances, send, swap, bridge + CCTP claim status, and Auto-Sweep status/preparation. Returns unsigned transactions only; no keys, no signing.
+- `docs/MCP.md`, `scripts/mcp-check.mjs`, `npm run mcp:dev`, `npm run test:mcp`, `npm run typecheck:api`.
+
+### Fixed
+- **Swap:** one network selector only; the token dialog is scoped to the current chain and its inner network filter is removed. The header selector updates immediately even when the wallet rejects or delays a chain switch. Fresh visits pick the network with the largest swappable USD balance once a wallet connects, exclude non-market tokens, and stay on Sepolia while disconnected.
+
+---
+
 ## Added (15)
 
 - 2026-11-27 — **portfolio,bridge:** empty toggle owns the right edge, address chip and row chevrons removed; bridge pair and portal reset on reload but survive tab switches; dedupe portals, auto-pick the fastest one; keep the path label dead-centre; brighter alert badge (`c93388b`)

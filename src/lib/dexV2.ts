@@ -403,6 +403,7 @@ export interface V2SwapParams {
   amountOutMinimum: bigint
   path: Address[]
   deadline?: bigint
+  recipient?: Address
 }
 
 const NATIVE_IN_FN: Record<NativeFnStyle, 'swapExactETHForTokens' | 'swapExactAVAXForTokens' | 'swapExactSEIForTokens'> = {
@@ -429,6 +430,7 @@ export function buildV2SwapCalldata(params: V2SwapParams): {
   const deadline = params.deadline ?? BigInt(Math.floor(Date.now() / 1000) + 1200)
   const nativeIn = params.tokenIn === null
   const nativeOut = params.tokenOut === null
+  const payout = params.recipient ?? params.account
 
   let data: `0x${string}`
   let value = 0n
@@ -438,19 +440,19 @@ export function buildV2SwapCalldata(params: V2SwapParams): {
     data = encodeFunctionData({
       abi: v2RouterAbi,
       functionName: NATIVE_IN_FN[params.nativeFnStyle],
-      args: [params.amountOutMinimum, params.path, params.account, deadline],
+      args: [params.amountOutMinimum, params.path, payout, deadline],
     })
   } else if (nativeOut) {
     data = encodeFunctionData({
       abi: v2RouterAbi,
       functionName: NATIVE_OUT_FN[params.nativeFnStyle],
-      args: [params.amountIn, params.amountOutMinimum, params.path, params.account, deadline],
+      args: [params.amountIn, params.amountOutMinimum, params.path, payout, deadline],
     })
   } else {
     data = encodeFunctionData({
       abi: v2RouterAbi,
       functionName: 'swapExactTokensForTokens',
-      args: [params.amountIn, params.amountOutMinimum, params.path, params.account, deadline],
+      args: [params.amountIn, params.amountOutMinimum, params.path, payout, deadline],
     })
   }
 

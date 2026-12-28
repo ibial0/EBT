@@ -24,7 +24,7 @@ never leave the wallet extension.
 | Swap | Uniswap v3 plus any custom V2 DEX you add, with price impact and a minimum received |
 | Faucets | Jump straight to the faucet of the chain you are short on |
 | Activity | Local ledger of every transfer started from this browser, with a recover path |
-| Settings | Theme, wallets, custom DEX and token imports, all stored on device |
+| Settings | Theme, wallets, custom DEX and token imports; **Auto-Sweep** at the top of the page; all stored on device |
 
 ## What it is not
 
@@ -103,7 +103,7 @@ deduplicated, so the same path never appears twice under different names.
 - **Faucets** groups the official testnet faucets by chain, with what each one drips.
 - **Activity** is a local ledger: every send, bridge and swap started from this browser, stored in
   `localStorage`, with filters, explorer links and a **Recover** flow for transfers that need a claim.
-- **Settings** holds the theme, the wallet list, custom DEX contracts and imported tokens.
+- **Settings** holds Auto-Sweep at the top (fixed-destination ERC-20 forwarding with an on-chain pause switch), then the security posture, custom DEX contracts, chain registry and imported tokens.
 
 ![Settings](docs/screenshots/08-settings-dark.png)
 
@@ -138,6 +138,38 @@ Portfolio screens are shown in light mode, everything else in dark mode.
 
 The full list, with RPCs and token addresses, is in [`src/config/chains.ts`](src/config/chains.ts).
 
+## Auto-Sweep
+
+The first card in **Settings** is Auto-Sweep: forward approved ERC-20 balances from the connected
+source wallet to one fixed destination wallet, automatically.
+
+- One network selector, three live testnets: Ethereum Sepolia, Base Sepolia and Arbitrum Sepolia.
+- Set a destination, choose the assets, sign the max-allowance approvals (revocable at any time)
+  and one activation transaction. Tokens with a balance are preselected; expand to approve tokens
+  for future arrivals.
+- The keeper checks every ~5 minutes and calls the permissionless `sweep` for approved balances.
+  The on-chain switch pauses and resumes transfers; a paused source reverts every sweep. Revoking
+  a token stops that token immediately. **Sweep now** sends the same permissionless call yourself.
+- Trust model: no admin, no upgrade path, no arbitrary calls. Only the source wallet can set or
+  change its destination and active flag; anyone can trigger a sweep, but funds can only go to the
+  source's fixed destination. The native gas coin is not swept; ERC-20 only.
+- On-chain config, approvals, allowances and recent sweeps are read live; sweep history is scoped to
+  the connected source wallet.
+
+## MCP server
+
+Agents can use EBT's features directly over a remote MCP endpoint:
+
+- **URL:** `https://ebt-swap.vercel.app/api/mcp` (Streamable HTTP, stateless, authless)
+- **Tools:** `ebt_list_networks`, `ebt_get_balances`, `ebt_send`, `ebt_swap`, `ebt_bridge`,
+  `ebt_bridge_status`, `ebt_auto_sweep_status`, `ebt_auto_sweep_prepare`.
+- The server returns **unsigned transactions** with hex quantities; the agent's own wallet signs and
+  broadcasts. The server never sees a key, never signs and never sends. Testnets only.
+- Direct bridge routes are prepared (Across v3, Circle CCTP v2, OP Stack portal, Arbitrum Orbit
+  native deposit, Stargate v2, Chainlink CCIP); CCTP includes the attestation/claim step via
+  `ebt_bridge_status`.
+- Client snippets, output format and limits: [docs/MCP.md](docs/MCP.md).
+
 ## Architecture
 
 ```
@@ -147,10 +179,22 @@ browser
   │                 ──signs──▶  your wallet (injected or WalletConnect)
   ├─ route APIs    ──quotes─▶  Circle Iris, Across, LI.FI, Relay
   └─ localStorage  ──state──▶  activity, settings, value history
+
+agents ──MCP──▶ /api/mcp (stateless Vercel function; reads + quote/calldata only; no keys)
+keeper ──5 min─▶ GitHub Actions → permissionless Auto-Sweep `sweep()` calls → your fixed destination
 ```
 
-There is no server component. That is a deliberate choice: nothing to deploy, nothing to breach,
-and no place where a key could be collected.
+The app is still a static SPA with no database and no custody. Two small serverless pieces exist for
+automation:
+
+- **`/api/mcp`** is a stateless Vercel function that exposes the site's route/quote/calldata engine
+  as MCP tools. It holds no key, signs nothing and only returns unsigned transactions.
+- **Auto-Sweep** uses an immutable, admin-less contract on each live testnet plus a GitHub Actions
+  keeper that calls its permissionless `sweep(source, token)`. The keeper key is a testnet-only gas
+  key in a GitHub Actions secret; the contract can only send to the destination each source set,
+  and pause is enforced on-chain. ERC-20 only; approvals are revocable.
+
+See [docs/MCP.md](docs/MCP.md) for the MCP tools and client setup.
 
 ## Quick start
 
@@ -182,6 +226,13 @@ npm run test:routes    # route discovery, dedupe and metadata
 npm run test:sim       # quote simulation for bridge and swap legs
 npm run test:history   # value-chart identity rules
 npm run test:address   # receiver validation per wallet family
+npm run test:liquidity # bridge liquidity and split checks
+npm run typecheck:api  # MCP Vercel function types
+
+# MCP contract tests against a local or deployed endpoint (read/prepare only; never signs)
+npm run mcp:dev
+MCP_URL=http://127.0.0.1:8792/ npm run test:mcp
+MCP_URL=https://ebt-swap.vercel.app/api/mcp npm run test:mcp
 ```
 
 ## Local development signer (optional)
@@ -193,7 +244,7 @@ at a funded key.
 
 ## Security
 
-- No private keys, seed phrases or API secrets in the repository or its history.
+- No private keys, seed phrases or API secrets in the repository or its history. The Auto-Sweep keeper uses a testnet-only gas key stored only in GitHub Actions secrets; it can never change a destination.
 - Strict Content Security Policy, no inline scripts, no `eval`.
 - Every external URL is validated, every quote is sanity-checked, every amount is bounded.
 - Token prices apply only to verified contracts, so a copycat token cannot inflate a total.

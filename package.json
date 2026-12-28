@@ -1,7 +1,7 @@
 {
   "name": "ebt",
   "private": true,
-  "version": "0.70.0",
+  "version": "0.71.0",
   "type": "module",
   "description": "EBT \u2014 unified multi-chain TESTNET bridge & swap platform",
   "scripts": {
@@ -26,7 +26,11 @@
     "test:chart": "esbuild scripts/chart-check.ts --bundle --platform=node --format=esm --outfile=scripts/chart-check.mjs --log-level=error && node scripts/chart-check.mjs",
     "auto-sweep:compile": "node scripts/auto-sweep-compile.mjs",
     "auto-sweep:deploy": "node scripts/auto-sweep-deploy.mjs",
-    "auto-sweep:keeper": "esbuild scripts/auto-sweep-keeper.ts --bundle --platform=node --format=esm --outfile=scripts/auto-sweep-keeper.mjs --log-level=error && node scripts/auto-sweep-keeper.mjs"
+    "auto-sweep:keeper": "esbuild scripts/auto-sweep-keeper.ts --bundle --platform=node --format=esm --outfile=scripts/auto-sweep-keeper.mjs --log-level=error && node scripts/auto-sweep-keeper.mjs",
+    "mcp:check": "node scripts/mcp-check.mjs",
+    "typecheck:api": "tsc --noEmit --skipLibCheck --moduleResolution bundler --module esnext --target es2022 --strict --types node api/mcp.ts",
+    "mcp:dev": "esbuild api/mcp.ts --bundle --platform=node --format=esm --outfile=scripts/.mcp-api.mjs --external:@modelcontextprotocol/server --external:@modelcontextprotocol/node --external:zod --log-level=error && node scripts/mcp-local-server.mjs",
+    "test:mcp": "node scripts/mcp-check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter-tight": "^5.3.0",
@@ -44,7 +48,7 @@
     "react-router-dom": "^6.28.0",
     "viem": "^2.51.0",
     "wagmi": "^2.14.1",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
