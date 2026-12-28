@@ -7,6 +7,7 @@ import { PROVIDERS } from '../config/providers'
 import { RPC } from '../lib/wallet'
 import { Badge, Button, Card, ChainLogo, CopyButton, NetworkLogo, notify, StatusDot } from '../components/ui'
 import { PageHeader } from '../components/Layout'
+import { AutoSweepPanel } from '../components/AutoSweepPanel'
 import { activityForOwner } from '../lib/activity'
 import { useNetworkHealth, useNonEvmHealth } from '../lib/health'
 import { allowlistSummary } from '../lib/guard'
@@ -74,6 +75,8 @@ export default function Settings() {
         subtitle="The registry, the RPCs, and the guard rails. Everything on this page is enforced in code, not just documented."
       />
 
+      <AutoSweepPanel />
+
       <Card className="p-4">
         <h3 className="mb-3 text-sm font-semibold text-t1">Security posture</h3>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -81,7 +84,7 @@ export default function Settings() {
             ['Testnet allowlist', `${allow.length} chain ids, anything else throws before calldata is built.`],
             ['Mainnet block', 'Known mainnet ids are rejected with an explicit error, not silently routed.'],
             ['Contract pinning', 'CCTP and Uniswap targets must equal the address in the registry.'],
-            ['Exact approvals', 'ERC-20 approvals are for the exact transfer amount, no infinite allowances.'],
+            ['Scoped approvals', 'Swap and bridge approvals are exact. Auto-Sweep uses a revocable max allowance only to its fixed-destination contract.'],
             ['No custody', 'EBT never sees a private key, seed phrase or signature it did not ask the wallet for.'],
             ['Local-only history', 'Activity lives in localStorage. No backend, no analytics, no telemetry.'],
           ].map(([t, d]) => (

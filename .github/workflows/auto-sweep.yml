@@ -1,0 +1,29 @@
+name: Auto-Sweep keeper
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-sweep-keeper
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Run Auto-Sweep keeper
+        env:
+          EBT_KEEPER_KEY: ${{ secrets.EBT_KEEPER_KEY }}
+        run: npm run -s auto-sweep:keeper

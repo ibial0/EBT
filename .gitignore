@@ -14,3 +14,4 @@ scripts/pools.mjs
 .scratch_rows.json
 scripts/.link-audit.mjs
 scripts/.ccip-audit.mjs
+scripts/auto-sweep-keeper.mjs
